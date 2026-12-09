@@ -75,6 +75,28 @@ jobs:
           [ "$out" = "LEFT=" ] || { echo "outside a repo, the prompt still drew: $out"; exit 1; }
           echo "ok"
 
+      # A submodule counts as changed when it is on another commit, and not
+      # for edits inside it, which git would start another git to find.
+      - name: A submodule's commit counts, edits inside it do not
+        run: |
+          set -euo pipefail
+          source .github/ci/lib.bash
+          t=$(mktemp -d); cd "$t"
+          git init -q -b main r && cd r
+          git init -q sub; echo a > sub/a; git -C sub add a; git -C sub commit -qm one
+          git -c advice.addEmbeddedRepo=false add sub; git commit -qm init
+          echo b > sub/a; echo new > sub/b
+          out=$(render); echo "$out"
+          want 'LEFT= main'
+          if grep -qE 'staged|untracked' <<<"$out"; then echo "counted an edit inside the submodule"; exit 1; fi
+          git -C sub commit -qam two
+          out=$(render); echo "$out"
+          want '1 unstaged'
+          git add sub
+          out=$(render); echo "$out"
+          want '1 staged'
+          echo "ok"
+
       # The PS1_* variables are the public interface: an override must take
       # effect, a bad value must warn and keep the default, and nothing the
       # settings block uses may leak into the user's shell.
@@ -400,6 +422,11 @@ jobs:
           git init -q -b main r; cd r; echo a > a; git add a; git commit -qm one; echo b > a; echo c > c
           n=$(procs)
           [ "$n" = 3 ] || { echo "in a repo, 3 prompts started $n processes, want 3"; cat "$t/strace.log"; exit 1; }
+          # A submodule, with an edit inside it: still one.
+          git init -q sub; echo a > sub/a; git -C sub add a; git -C sub commit -qm one
+          git -c advice.addEmbeddedRepo=false add sub; echo b > sub/a
+          n=$(procs)
+          [ "$n" = 3 ] || { echo "with a submodule, 3 prompts started $n processes, want 3"; cat "$t/strace.log"; exit 1; }
           echo "ok: 0 outside a repo, 1 per prompt inside one"
 
       - name: No slower than the base branch

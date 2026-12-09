@@ -17,9 +17,8 @@ echo '[ -f ~/.bash_prompt ] && source ~/.bash_prompt' >> ~/.bashrc
 exec bash
 ```
 
-To keep up with changes, clone the repo and source `ps1.bash` from the clone instead. For
-the GitHub markers and CI status, also install `gh` and `jq` and run `gh auth login`; see
-[Requirements](#requirements).
+To update, run the first line again. For the GitHub markers and CI status, also install
+`gh` and `jq` and run `gh auth login`; see [Requirements](#requirements).
 
 ## What it shows
 
@@ -32,7 +31,7 @@ $
 |---|---|
 | 🌍 / 🔒 | repo is public / private |
 | 🛡️ | branch has protection rules |
-| `2 staged  1 unstaged  2 untracked` | working tree |
+| `2 staged  1 unstaged  2 untracked` | working tree; a submodule counts when its commit changed, not for edits inside it |
 | 🔼2&nbsp;🔽3 | commits to push / to pull; both at once means diverged |
 | `2 conflicting` | that pull would conflict, in 2 files |
 | `main\|MERGING`, `topic\|REBASE 2/5` | a merge, rebase, cherry-pick, revert, bisect or `git am` in progress, in git's own words |
@@ -136,11 +135,10 @@ your machine:
 |---|---|---|
 | outside any repo | 0.1 ms | — (not run) |
 | this repo | 4.3 ms | 3.0 ms (69%) |
-| a repo with one submodule | 9.9 ms | 8.6 ms (87%) |
 
-The rest, about 1.3 ms, is bash reading the caches and building the line, and it is the
-same in every repo. `git status` is the part that grows: with tracked files, untracked
-directories, and one more `git` for each submodule.
+The rest, about 1.3 ms, is bash reading the caches and building the line. It grows by
+roughly 0.01 ms for each changed file. `git status` grows with tracked files and untracked
+directories. It skips edits inside submodules, which would cost one more `git` for each.
 
 **Against the alternatives**, the whole prompt per Enter in this repo. Every row includes
 Fedora's stock setup, because it stays when you install a prompt. Most of its 1.2 ms is

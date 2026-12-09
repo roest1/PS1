@@ -110,7 +110,8 @@ two read the same.
   system files above.
 - It **prepends** `__prompt_render` to `PROMPT_COMMAND` and keeps everything already
   there, such as systemd's hook, zoxide's or your own.
-- `__prompt_render` runs one `git status --porcelain=v2 --branch`. From that single
+- `__prompt_render` runs one `git status --porcelain=v2 --branch`, which skips edits
+  inside submodules. From that single
   output it fills variables (`__PS1_GIT`, `__PS1_CONDA`) that `PS1` reads. `PS1` itself
   contains no `$( … )`, because each one would start a process on every Enter.
 - Anything slow (GitHub, predicting a merge) is answered from a cache that a background
@@ -120,7 +121,7 @@ Where its time goes, and why, is in the README's **How it stays fast**. `time-pr
 measures it in whatever directory you run it from. The short version:
 
 - Starting any `git` costs about 1.6 ms before it does any work.
-- Each submodule costs one more `git`.
+- Looking for edits inside submodules would cost one more `git` for each, so it doesn't.
 - After tools touch files without changing them, `git status` re-reads their contents
   until a git command saves a refreshed index. Running `git status` once does that.
 
