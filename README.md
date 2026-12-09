@@ -22,26 +22,26 @@ To update, run the first line again. For the GitHub markers and CI status, also 
 
 ## What it shows
 
-```
-user@host ~/path 🌍 main 🛡️                    2 staged  1 unstaged  2 untracked  🔼2 [11/11 ✅ 22h]
-$
-```
+![A demo repo: staged, unstaged and untracked files, a branch both ahead and behind whose pull would conflict, a failed CI run, then a rebase stopped on that conflict](images/states.png)
+
+A demo repo, with a stand-in for GitHub. Each line on the right lists only what is true
+right now:
 
 | | |
 |---|---|
-| 🌍 / 🔒 | repo is public / private |
+| 🌍 / 🔒 | public / private repo |
 | 🛡️ | branch has protection rules |
-| `2 staged  1 unstaged  2 untracked` | working tree; a submodule counts when its commit changed, not for edits inside it |
-| 🔼2&nbsp;🔽3 | commits to push / to pull; both at once means diverged |
-| `2 conflicting` | that pull would conflict, in 2 files |
-| `main\|MERGING`, `topic\|REBASE 2/5` | a merge, rebase, cherry-pick, revert, bisect or `git am` in progress, in git's own words |
+| 🔼1&nbsp;🔽1 | commits to push / to pull; both at once means diverged |
+| `1 conflicting` | that pull would conflict, in 1 file |
+| `main\|REBASE 1/1` | a merge, rebase, cherry-pick, revert, bisect or `git am` in progress, in git's own words |
 | `1 unmerged` | files that operation left conflicted |
-| `[11/11 ✅ 22h]` | GitHub Actions for this commit, last run 22h ago |
-| `(base)` | active conda env |
-| a reverse-video `%` ending a line | that command's output had no final newline; the prompt starts below it rather than over it, as in zsh |
+| `[3/4 ❌ 25m]` | GitHub Actions for this commit: 3 of 4 checks passed, the last finished 25m ago |
+| a reverse-video `%` | that command's output had no final newline; the prompt starts below it rather than over it, as in zsh |
+| `(base)` | active conda env, before `user@host` |
 
-When the window is too narrow, the right side drops segments in priority order rather
-than overwrite the left.
+A submodule counts as changed when its commit changes, not for edits inside it. When the
+window is too narrow, the right side drops segments in priority order rather than overwrite
+the left.
 
 ## Colors and icons
 
@@ -67,7 +67,7 @@ PS1_ICON_AHEAD='↑' PS1_ICON_AHEAD_W=1
 | `PS1_COLOR_UNTRACKED` | 180 | `N untracked` |
 | `PS1_COLOR_CONFLICT` | 203, bold | `N conflicting`, `N unmerged` |
 | `PS1_COLOR_WARN` | 214 | `[no origin]`, `\|MERGING` and the other operation words |
-| `PS1_COLOR_CI` | 250 | the `[11/11 ✅ 22h]` block |
+| `PS1_COLOR_CI` | 250 | the `[3/4 ❌ 25m]` block |
 
 | Icon | Default | Means |
 |---|---|---|
@@ -103,7 +103,7 @@ from one palette shared with the terminal and editor.
 |---|---|---|
 | bash 5, `git` | everything | — |
 | `gh`, **logged in** (`gh auth login`) | 🌍 / 🔒 / 🛡️ | those parts are simply not drawn |
-| the same, plus `jq` | the `[11/11 ✅ 22h]` block | it is simply not drawn |
+| the same, plus `jq` | the `[3/4 ❌ 25m]` block | it is simply not drawn |
 | a color emoji font in the terminal | the emoji | boxes instead of emoji |
 
 `gh` answers nothing without a login, even for a public repo, so on a fresh machine the
