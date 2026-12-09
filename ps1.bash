@@ -12,15 +12,9 @@
 # Right side (PROMPT_COMMAND): unmerged files, dirty state, sync, GH Actions
 #
 # Mid-operation the branch carries git's own state word, spelled the way
-# git's contrib git-prompt.sh spells it so it reads the same everywhere:
-# `main|MERGING`, `feature|REBASE 2/5`, `|CHERRY-PICKING`, `|REVERTING`,
-# `|BISECTING`, `|AM`. Files left conflicted by it count as `N unmerged`.
-#
-# The three dirty-state counts are words rather than glyphs, and share one
-# vocabulary on purpose: they answer the same question at three stages of
-# the same pipeline, so `2 staged  3 unstaged  1 untracked` reads as one
-# sentence where a mixed set of emoji and words read as three unrelated
-# facts. Untracked counts entries, not files — see where it is rendered.
+# git's contrib git-prompt.sh spells it: `main|MERGING`,
+# `feature|REBASE 2/5`, `|CHERRY-PICKING`, `|REVERTING`, `|BISECTING`,
+# `|AM`. Files left conflicted by it count as `N unmerged`.
 #
 # Emoji reference:
 #   ✅  All workflows passed        🔼  Ahead (needs push)
@@ -28,38 +22,31 @@
 #   ⏳  Workflows running           🌍  Public repo
 #   🔒  Private or internal repo    🛡️   Branch has protection rules
 #
-# Diverged has no glyph of its own: it renders as both arrows at once
-# (🔼2 🔽3), which is unmistakable and cannot be read in the wrong order.
-# When diverged, `2 conflicting` in bold red says merging those commits
-# would conflict, and in how many files. Its ABSENCE means the merge is
-# clean — or that the answer is still being computed, for one prompt.
+# Diverged shows both arrows at once (🔼2 🔽3). `2 conflicting` beside
+# them says merging those commits would conflict, in two files. Its
+# ABSENCE means the merge is clean — or that the answer is still being
+# computed, for one prompt.
 #
 # ─── One process per prompt ─────────────────────────────────────────
 #
-# Everything below is shaped by one measurement. On WSL2, a subshell fork
-# costs ~200us, a fork+exec ~440us, and forking `git` ~900us. This prompt
-# used to spend roughly fifty processes and ~19ms per Enter — of which
-# about 1ms was git doing actual work. The cost was never the work, it
-# was the forking, so the whole design is arranged to avoid it:
+# What a prompt costs is the processes it starts, so this one starts one
+# per Enter in a repo and none outside:
 #
 #   * ONE `git status --porcelain=v2 --branch` yields branch, staged,
-#     unstaged, untracked, ahead, behind and the commit sha together. It
-#     replaced six git invocations and their wc/head/awk pipelines. (It
-#     is told not to look inside submodules: git spawns one more of itself
-#     for each, so a repo with N of them used to cost 1+N.)
+#     unstaged, untracked, ahead, behind and the commit sha together.
 #   * PS1 reads VARIABLES (__PS1_GIT, __PS1_CONDA) that PROMPT_COMMAND
 #     sets. A `$(...)` in PS1 forks on every single Enter.
 #   * The right side's visible width is accumulated as the string is
-#     built, so nothing shells out to sed to strip colour or to count
+#     built, so nothing shells out to strip colour or to count
 #     double-width emoji afterwards.
 #   * The GitHub cache is read with the `read` builtin and timestamped
 #     from $EPOCHSECONDS, so displaying it costs no processes at all.
 #
-# Keep it that way. Anything you add below runs on every prompt, and a
-# `$(...)` there is not free.
+# Keep it that way. Anything you add below runs on every prompt, and CI
+# counts the processes.
 
 # ─── Conda ──────────────────────────────────────────────────────────
-# Prevent Conda from messing with the prompt colors we built
+# Conda would put its own (env) in front of PS1; this file draws it.
 export CONDA_CHANGEPS1=false
 
 # ─── Colors and icons: the settings ────────────────────────────────
@@ -80,8 +67,9 @@ export CONDA_CHANGEPS1=false
 # prompt from actual control characters means `printf '%s'` is enough,
 # where `printf '%b'` would also expand any backslash in the data printed.
 #
-# A value that is neither form warns once on stderr and keeps the default,
-# rather than drawing garbage or silently ignoring a typo. 10# because a
+# A value that is neither form warns once on stderr and keeps the default.
+# 10# because a leading zero would otherwise read as octal and `08` would
+# be an error.
 # leading zero would otherwise read as octal and `08` would be an error.
 __ps1_color() {  # <out var> <NAME> <default 0-255> [bold]
   local n="PS1_COLOR_$2" v sgr
@@ -124,17 +112,13 @@ __ps1_color __C_CONDA     CONDA     141
 __ps1_color __C_BRANCH    BRANCH    215
 __ps1_color __C_STAGED    STAGED    150
 __ps1_color __C_UNSTAGED  UNSTAGED  203
-# Deliberately the quietest of the three dirty-state colours. Untracked is
-# the least urgent of them — green is done, red is in progress, this is
-# merely not-yet-git's-problem — and it used to be rendered as ✨, the
-# loudest glyph on the line, which had the emphasis exactly backwards.
+# The quietest of the three dirty-state colours: untracked is the least
+# urgent of them.
 __ps1_color __C_UNTRACKED UNTRACKED 180
 __ps1_color __C_GH        CI        250
 __ps1_color __C_WARN      WARN      214
-# The unstaged red, but bold. A predicted conflict is the same colour
-# family as "you have edits" because that is what it is about to become a
-# problem for, and it is the loudest thing on the line because it is the
-# only state here that costs an afternoon rather than a keystroke.
+# The unstaged red, but bold: a predicted conflict is the loudest thing on
+# the line.
 __ps1_color __C_CONFLICT  CONFLICT  203 bold
 __C_OFF=$'\033[0m'
 
@@ -159,24 +143,21 @@ unset -f __ps1_color __ps1_icon
 # between these occupy no columns". They cannot be spelled \[ and \] in
 # __PS1_GIT / __PS1_CONDA, because bash decodes backslash escapes in PS1
 # *before* it expands the variables — a \[ arriving through a variable
-# stays literal and readline never learns the colour is zero-width. That
-# was the old bug: ~29 colour bytes counted as visible, so long command
-# lines and Ctrl-R recall wrapped in the wrong place.
+# stays literal, readline counts the colour bytes as visible, and long
+# command lines and Ctrl-R recall wrap in the wrong place.
 __NP_ON=$'\001'
 __NP_OFF=$'\002'
 
 # ─── Time helpers ───────────────────────────────────────────────────
 
 # __relative_age <out_var> <epoch> <now_epoch>
-# Formats an age as now / 2m / 1h / 3d / 2w into a variable, in pure bash.
-# Pure bash on purpose: an ISO-string version wrapping two `date` execs in
-# $( ) cost 1631us per prompt to produce the same string this does in
-# 66us.
+# Formats an age as now / 2m / 1h / 3d / 2w into a variable, in pure bash:
+# no `date`, no fork.
 #
 # The local is __ra_secs, not the obvious `age`, because bash locals are
 # dynamically scoped: a caller doing `__relative_age age ...` would have
 # `printf -v age` land on THIS function's local and vanish on return. The
-# ugly prefix is what makes the out-parameter safe to name anything.
+# prefix is what makes the out-parameter safe to name anything.
 __relative_age() {
   local __ra_secs=$(( $3 - $2 ))
   if   (( __ra_secs < 60 ));     then printf -v "$1" "now"
@@ -191,13 +172,9 @@ __relative_age() {
 #
 # Three segments below want an answer too slow to compute on the prompt
 # path: CI status (a network round trip), repo visibility and branch
-# protection (two more), and whether a diverged pull would conflict (up to
-# 11ms of merge). All three want the same shape — show what was last known
+# protection (two more), and whether a diverged pull would conflict (a
+# merge). All three want the same shape — show what was last known
 # instantly, refresh in a detached job — so the shape lives here once.
-#
-# It is one place on purpose. The staleness check is easy; the corpse
-# check below is not, and it was worth getting wrong once rather than
-# three times.
 #
 # The contract: a producer is called as `<fn> [args...]` and PRINTS one
 # line of |-separated fields, or nothing when it has no answer. Those
@@ -208,10 +185,9 @@ __relative_age() {
 #
 # An expiry rather than a fetch time, so that "no answer" can be cached
 # too, for less long, without a sentinel the reader has to know about.
-# Caching it is the point: every producer used to delete its entry when it
-# had nothing to say, which left nothing to be fresh by, and a GitHub repo
-# with no workflows, a commit not pushed yet, a GitLab remote or a
-# logged-out gh each cost a gh launch, and an API call, on every Enter.
+# Caching it is the point: uncached, a GitHub repo with no workflows, a
+# commit not pushed yet, a GitLab remote or a logged-out gh each cost a gh
+# launch, and an API call, on every Enter.
 
 __CACHE_PENDING_TTL=120  # seconds before an unfinished refresh is presumed dead
 __CACHE_MISS_TTL=60      # seconds before "no answer" is asked again
@@ -225,11 +201,11 @@ declare -gA __CACHE_NAMES=()
 # the key itself, or a hash of it when it is too long to be one.
 #
 # Keys carry the repo's full path, and a file name is at most 255 BYTES.
-# A repo deep enough to overflow that could write neither its entry nor
-# its pending marker, so every Enter there launched another refresh. 200,
-# not 255, because the marker and the temporary file add suffixes. The
-# hash is FNV-1a, in bash so it costs no fork, at ~3ms for a 300-byte key
-# — which is why each key pays it once and is remembered.
+# A longer one could write neither its entry nor its pending marker, and
+# every Enter would launch another refresh. 200, not 255, because the
+# marker and the temporary file add suffixes. The hash is FNV-1a, in bash
+# so it costs no fork; it is slow there, which is why each key pays it
+# once and is remembered.
 __cache_name() {
   local LC_ALL=C k="$1" i c h=0xcbf29ce484222325
   if (( ${#k} <= 200 )); then
@@ -313,11 +289,9 @@ __cache_read() {
 # the entry has expired. Spends no processes: the read is a builtin and
 # the expiry is arithmetic.
 #
-# The locals carry a __cg_ prefix for the reason __relative_age documents
-# above: bash locals are dynamically scoped, so a plainly-named local here
-# would shadow a same-named variable in the caller for the duration of the
-# call. __CACHE_FIELDS is a global for the same reason — an out-parameter
-# naming the caller's variable would have to dodge its own locals.
+# The locals carry a __cg_ prefix, and __CACHE_FIELDS is a global, for the
+# reason __relative_age gives: bash locals are dynamically scoped, and a
+# plainly-named one here would shadow the caller's variable of that name.
 __cache_get() {
   local __cg_dir="$1" __cg_ttl="$2" __cg_key="$3" __cg_now="$4" __cg_fn="$5"
   shift 5
@@ -329,13 +303,12 @@ __cache_get() {
   __cache_read "$__cg_file"
   (( __cg_now > __CACHE_EXPIRES )) || return 0
 
-  # A pending marker whose job died — terminal closed, WSL shut down,
-  # SIGKILL — used to freeze its entry permanently, because the marker was
-  # only ever removed by the job that no longer existed. A trap cannot fix
-  # that (SIGKILL runs no traps), so the marker carries the epoch it was
-  # written at and anything too old is a corpse. Unreadable or empty
-  # counts as too old: the worst case there is a duplicate refresh, where
-  # the worst case of trusting it is freezing forever.
+  # A pending marker whose job died — terminal closed, SIGKILL — is removed
+  # by nobody, and would freeze its entry for good. A trap cannot fix that
+  # (SIGKILL runs no traps), so the marker carries the epoch it was written
+  # at and anything too old is a corpse. Unreadable or empty counts as too
+  # old: the worst case there is a duplicate refresh, where the worst case
+  # of trusting it is freezing forever.
   local __cg_pend=""
   [[ -f "$__cg_pending" ]] && read -r __cg_pend < "$__cg_pending"
   case "$__cg_pend" in
@@ -345,10 +318,8 @@ __cache_get() {
 
   # The directory is made here, the first time a refresh is due, rather
   # than at source time, where it would fork in every shell that starts.
-  # It has to exist before the marker below, or the marker cannot be
-  # written and every Enter until the first refresh finishes launches
-  # another one. Once per boot, since XDG_RUNTIME_DIR is a tmpfs. umask,
-  # not `mkdir -m`: -m applies to the last directory only.
+  # It has to exist before the marker below. umask, not `mkdir -m`: -m
+  # applies to the last directory only.
   [[ -d "$__cg_dir" ]] || (umask 077 && mkdir -p "$__cg_dir") 2>/dev/null
 
   # 2>/dev/null FIRST: the directory can still be unwritable, redirections
@@ -399,10 +370,9 @@ __GH_TTL=60           # seconds before a cached answer is refreshed
 #
 # The key is the worktree and the commit sha, not $PWD. Check runs belong
 # to a commit, so every subdirectory of a repo shares one entry instead of
-# each making its own API call, and committing invalidates instantly
-# instead of showing the previous commit's verdict for up to a minute. The
-# worktree is in it because a fork and its parent can sit at the same sha
-# with different CI, and a key of the sha alone handed one the other's.
+# each making its own API call, and a new commit never shows the previous
+# one's verdict. The worktree is in it because a fork and its parent can
+# sit at the same sha with different CI.
 
 # __gh_remote <branch>
 # Sets __gh_host and __gh_repo (OWNER/REPO) for the GitHub repo this
@@ -416,15 +386,15 @@ __GH_TTL=60           # seconds before a cached answer is refreshed
 # a pull request's check runs are on the repo it was opened against, and
 # the fork has none.
 #
-# Not a bare `gh repo view`, which this used to be. That makes gh pick a
-# remote by its OWN ranking, where a remote named `upstream` outranks
-# origin — so in a fork it answered for the parent repo, and the globe,
-# the shield and the CI block all described a repo you were not on.
+# Not a bare `gh repo view`. That makes gh pick a remote by its OWN
+# ranking, where a remote named `upstream` outranks origin — so in a fork
+# it answers for the parent repo, and the globe, the shield and the CI
+# block would all describe a repo you are not on.
 #
 # `gh auth token` is a local lookup: a host with no login (gitlab.com, an
 # intranet git server) is turned away before anything touches the network.
 # Not asked for github.com, where a logged-out `gh api` already fails the
-# same way without the network — and asking costs a ~45ms gh start.
+# same way without the network — and asking would start one more gh.
 __gh_remote() {
   local branch="$1" remote="" url host path
   __gh_host="" __gh_repo=""
@@ -458,7 +428,7 @@ __gh_remote() {
 # __uri_encode <string>
 # Prints it percent-encoded, keeping only unreserved characters and `/`.
 # A branch goes into an API path, and `fix#12` sent raw is `fix` — the
-# `#` starts a URL fragment — so a branch named `main#x` used to borrow
+# `#` starts a URL fragment — so a branch named `main#x` would borrow
 # main's protection. Bytes, not characters: hence the C locale.
 __uri_encode() {
   local LC_ALL=C s="$1" c i out=""
@@ -475,12 +445,12 @@ __uri_encode() {
 # __gh_refresh <sha> <branch>
 # A producer for __cache_get: prints the fields, or nothing.
 #
-# One jq pass over every page (`--paginate`; the API returns 30 runs per
-# page by default, so a big matrix used to read as [30/30]). A finished
-# run counts as failed unless it succeeded, was skipped or was neutral:
-# timed_out, cancelled, startup_failure and action_required all used to
-# render as ✅. The age is the most recent run's, not whichever the API
-# happened to list first, and jq converts it, so no `date` is spent.
+# One jq pass over every page (`--paginate`: a page holds at most 100
+# runs). A finished run counts as failed unless it succeeded, was skipped
+# or was neutral, so timed_out, cancelled, startup_failure and
+# action_required are all failures. The age is the most recent run's, not
+# whichever the API happened to list first, and jq converts it, so no
+# `date` is spent.
 __gh_refresh() {
   local sha="$1" branch="$2" result
   __gh_remote "$branch" || return 0
@@ -506,12 +476,10 @@ __gh_refresh() {
 # Both GitHub segments remember what they read, in the shell, until the
 # entry it came from expires. Until then the file cannot have changed —
 # only a refresh rewrites it, and a refresh is only launched once the
-# entry has expired — so reading it again, splitting it and building the
-# same text again was the whole of their cost on a normal Enter: ~190us
-# and ~250us, against a string comparison now. An entry still being
-# fetched has no expiry yet, so the next prompt reads the file again and
-# picks the answer up the moment it lands. The memo key is the worktree
-# plus the branch or sha, joined by \001, which cannot occur in a ref name.
+# entry has expired. An entry still being fetched has no expiry yet, so
+# the next prompt reads the file again and picks the answer up the moment
+# it lands. The memo key is the worktree plus the branch or sha, joined by
+# \001, which cannot occur in a ref name.
 
 # __gh_segment <sha> <branch> <now_epoch>
 # Sets __gh_out (the rendered segment) and __gh_w (its width in columns).
@@ -561,17 +529,14 @@ __gh_read() {
 
   [[ -n "$s" && -n "$t" ]] || return 0
 
-  # Both of these reach `(( ))` below, and an entry written by an older
-  # version of this file, or a damaged one, need not have the shape this
-  # one expects. A non-number fed to the arithmetic prints
+  # Both of these reach `(( ))` below, and a damaged entry need not have
+  # the shape this expects. A non-number fed to the arithmetic prints
   #
   #   value too great for base (error token is "08")
   #
   # into the middle of the prompt, once per Enter, until the entry is
-  # rewritten. It happens at prompt time, not source time, so the CI check
-  # that sourcing is silent cannot see it, and the guard has to live here.
-  # Anything non-numeric is treated as absent, and so is a number with a
-  # leading zero, which is all digits and still that error.
+  # rewritten. Anything non-numeric is treated as absent, and so is a
+  # number with a leading zero, which is all digits and still that error.
   case "$run_epoch" in
     *[!0-9]* | 0?*) run_epoch="" ;;
   esac
@@ -605,24 +570,20 @@ __gh_read() {
 #
 # Both answers live on GitHub, so both are fetched exactly the way CI
 # status above is: a detached job writes a cache file, and the prompt
-# reads it back with the `read` builtin. Nothing here forks on the prompt
-# path. A repo you have not visited in the last __GH_REPO_TTL seconds
-# therefore shows its branch bare for one prompt and decorated from the
-# next one, which is the same one-prompt lag the CI segment has.
+# reads it back with the `read` builtin. A repo you have not visited in
+# the last __GH_REPO_TTL seconds therefore shows its branch bare for one
+# prompt and decorated from the next one.
 #
 # Cache file: visibility|protected|expires_epoch
 #
 # Keyed on worktree + branch, NOT on the commit sha the CI cache uses.
 # Neither answer is a property of a commit — protection attaches to a
-# branch NAME and visibility to the repo — so keying on the sha would
-# throw away a still-correct answer on every commit and re-ask GitHub for
-# it. The worktree is in the key because two worktrees of one repo can
-# sit on different branches, and a submodule's visibility is its own.
+# branch NAME and visibility to the repo — so a new commit must not throw
+# the answer away. The worktree is in the key because two worktrees of
+# one repo can sit on different branches, and a submodule's visibility is
+# its own.
 __GH_REPO_CACHE_DIR="$__PS1_CACHE_ROOT/gh_repo"
 __GH_REPO_TTL=300      # visibility and protection rules both change rarely
-
-# The three markers are __I_PUBLIC, __I_PRIVATE and __I_PROTECTED, set
-# with the other icons at the top of this file.
 
 # __repo_meta_refresh <branch>
 # A producer for __cache_get: prints the fields, or nothing. No visibility
@@ -630,7 +591,7 @@ __GH_REPO_TTL=300      # visibility and protection rules both change rarely
 # expired token — and printing nothing records that as a miss.
 #
 # Every call is checked for success, not just for output: on an error gh
-# prints the error BODY to stdout, and a 404 once went into the cache as
+# prints the error BODY to stdout, and a 404 would go into the cache as
 # this repo's "visibility".
 __repo_meta_refresh() {
   local branch="$1" vis prot=0 out enc
@@ -639,9 +600,9 @@ __repo_meta_refresh() {
 
   # Visibility belongs to the repo, protection to a branch, so visibility
   # is kept in an entry of its own, keyed by the GitHub repo: every branch,
-  # worktree and clone of it shares one call per __GH_REPO_TTL, where each
-  # branch used to ask again. Read and written here, in the background,
-  # so the prompt still reads one entry per segment.
+  # worktree and clone of it shares one call per __GH_REPO_TTL. Read and
+  # written here, in the background, so the prompt still reads one entry
+  # per segment.
   local vfile="$__GH_REPO_CACHE_DIR/visibility#${__gh_host}%${__gh_repo//\//%}" fetched=0
   __cache_read "$vfile"
   vis="${__CACHE_FIELDS[0]-}"
@@ -658,17 +619,16 @@ __repo_meta_refresh() {
   if [[ -n "$branch" ]]; then
     enc=$(__uri_encode "$branch")
     # The branch's own `.protected` first: it covers classic protection
-    # AND rulesets — this repo's main has no classic protection and still
-    # reads true off its rulesets — so on a pushed branch it is the whole
-    # answer in one call. It 404s on a branch that exists only here, and
-    # for those the rulesets endpoint answers instead: it needs no admin
-    # rights, and a ruleset matches a NAME rather than an existing ref.
+    # AND rulesets, so on a pushed branch it is the whole answer in one
+    # call. It 404s on a branch that exists only here, and for those the
+    # rulesets endpoint answers instead: it needs no admin rights, and a
+    # ruleset matches a NAME rather than an existing ref.
     #
     # Only a 404 falls back. The rulesets endpoint cannot see classic
-    # protection, so falling back on a rate limit or a 5xx used to cache
-    # "unprotected" for a classically protected branch for five minutes.
-    # Any other failure is no answer at all, retried within a minute. The
-    # 404 is read off the body, which gh prints to stdout even on error.
+    # protection, so falling back on a rate limit or a 5xx would cache
+    # "unprotected" for a classically protected branch. Any other failure
+    # is no answer at all, retried within a minute. The 404 is read off
+    # the body, which gh prints to stdout even on error.
     if out=$(gh api --hostname "$__gh_host" "repos/${__gh_repo}/branches/${enc}" -q '.protected' 2>/dev/null); then
       [[ "$out" == true ]] && prot=1
     elif [[ "$out" == *'"status":"404"'* ]] \
@@ -729,10 +689,9 @@ __repo_meta_segment() {
 # ─── Will the pull fight you? ───────────────────────────────────────
 #
 # 🔼2 🔽3 says the pull is not a fast-forward. It does not say whether
-# merging those commits will conflict, which is the part that decides
-# whether you deal with it now or after lunch. `git merge-tree` answers
-# exactly that: it performs the merge in memory and reports the result,
-# touching no working tree, no index and no branch.
+# merging those commits will conflict. `git merge-tree` answers exactly
+# that: it performs the merge in memory and reports the result, touching
+# no working tree, no index and no branch.
 #
 #   exit 0                  merges clean
 #   exit 1 + stdout         conflicts; stdout is the tree oid then paths
@@ -750,10 +709,8 @@ __repo_meta_segment() {
 #
 # ONLY RUN WHEN DIVERGED. Behind-but-not-ahead fast-forwards, and a
 # fast-forward cannot conflict, so the common case never starts this at
-# all. That matters: merge-tree is fast on a normal divergence (~1ms) but
-# was measured at 11.66ms merging 40 commits against 40 over 400 shared
-# files, and a prompt does not get to have a worst case like that. Hence
-# the same background-cache shape as the two segments above.
+# all. And in the background even then: the merge takes as long as the
+# two histories make it, and a prompt does not get a worst case like that.
 #
 # Cache file: conflicted_files|expires_epoch
 __GIT_MERGE_CACHE_DIR="$__PS1_CACHE_ROOT/git_merge"
@@ -794,8 +751,7 @@ __merge_segment() {
 
   # Remembered until the entry expires, the way the GitHub segments are,
   # and in the two outputs themselves: this is their only writer, so a hit
-  # leaves them as they are. While diverged that was a file read, a split
-  # and a rebuilt string on every Enter.
+  # leaves them as they are.
   local memo="${__GIT_TOPLEVEL}#${oid}#${ahead}#${behind}"
   [[ "$memo" == "${__MG_MEMO-}" ]] && (( now <= __MG_EXPIRES )) && return 0
   __merge_out="" __merge_w=0 __MG_MEMO="$memo" __MG_EXPIRES=0
@@ -826,14 +782,12 @@ __merge_segment() {
 
 # ─── Is there a repo here at all? ───────────────────────────────────
 #
-# Forking git only to have it walk up the tree and fail costs ~700us on
-# the Linux filesystem and ~1.6ms under /mnt, where every stat crosses
-# drvfs. Walking the same parents in bash costs 7us in a repo and 287us
-# in the worst /mnt case, so this is worth doing before the fork.
+# Walks up the parents in bash, so that a directory outside any repo does
+# not fork git only to have it make the same walk and fail.
 #
 # It deliberately answers a slightly different question from git's, and
 # is therefore only ever used to SKIP work, never to claim a repo exists.
-# The two ways it disagrees, both measured against real repos:
+# The two ways it disagrees:
 #
 #   inside a .git directory  it says yes where git says no. Harmless —
 #                            git is forked, fails, and its answer wins.
@@ -917,7 +871,7 @@ __walk_start() {
 
 # __repo_has_remote
 # True if the repo's config declares any remote at all. Read with the
-# `read` builtin (22us) rather than `git remote` (716us, a fork).
+# `read` builtin, where `git remote` would be a fork.
 #
 # Only reached when the branch has no upstream, so the common case pays
 # nothing. Anything it cannot read counts as "has a remote", because the
@@ -948,9 +902,8 @@ __repo_has_remote() {
 #
 # Read off the files git leaves in the git directory, in the order and
 # with the words git's contrib git-prompt.sh uses: a few stat calls and
-# `read`s, no fork. This is the one state where the prompt matters most —
-# mid-rebase HEAD is detached, and without it the branch reads as a bare
-# sha with nothing to say why.
+# `read`s, no fork. Mid-rebase HEAD is detached, and without this the
+# branch reads as a bare sha with nothing to say why.
 #
 # The operation files are per worktree, which is why this reads __GIT_DIR
 # (this worktree's) and not the main repo's.
@@ -1004,10 +957,8 @@ __git_state() {
 # Sets __HAS_GH and __HAS_JQ. Looked up on the first prompt, not when this
 # file is sourced: a ~/.bashrc commonly extends PATH AFTER sourcing its
 # prompt, and a gh in ~/.local/bin would be missed. Looked up again only
-# when $PATH changes — `conda activate`, direnv, mise — which costs one
-# string comparison where asking every prompt cost three `command -v`
-# lookups, ~70us. A gh installed into a directory already on PATH shows
-# up in the next shell.
+# when $PATH changes — `conda activate`, direnv, mise — so a gh installed
+# into a directory already on PATH shows up in the next shell.
 __tools_check() {
   [[ -n "${__TOOLS_PATH+set}" && "$__TOOLS_PATH" == "$PATH" ]] && return 0
   __TOOLS_PATH="$PATH" __HAS_GH=0 __HAS_JQ=0
@@ -1020,11 +971,11 @@ __tools_check() {
 #
 # The fitting pass adds up columns, and bash's ${#s} counts characters.
 # The two differ for East Asian Wide and Fullwidth characters — CJK, Hangul,
-# fullwidth forms, most emoji — which take two columns each, so a path or a
-# branch containing them used to measure short and the right side drew
-# over its end. Counting a combining mark or other zero-width character as
-# one column is the opposite error and is left alone: it measures LONG,
-# which costs a column of slack and never an overlap.
+# fullwidth forms, most emoji — which take two columns each: counted as
+# one, a path or a branch containing them measures short and the right
+# side draws over its end. Counting a combining mark or other zero-width
+# character as one column is the opposite error and is left alone: it
+# measures LONG, which costs a column of slack and never an overlap.
 #
 # The ranges are every code point Unicode 16.0.0 gives an East Asian
 # Width of W or F (EastAsianWidth.txt), generated rather than typed:
@@ -1065,16 +1016,15 @@ __WIDE_HI=(0x115F 0x231B 0x232A 0x23EC 0x23F0 0x23F3 0x25FE 0x2615 0x2637
 #
 # Only the non-ASCII characters are visited: deleting the ASCII ones
 # leaves, for a typical path, nothing — and walking a UTF-8 string with
-# ${s:i:1} is quadratic, which made a long path with one CJK name in it
-# cost most of a millisecond. The caller also remembers the answer for as
-# long as the string stays the same, so this runs once per directory.
+# ${s:i:1} is quadratic. The caller also remembers the answer for as long
+# as the string stays the same, so this runs once per directory.
 __display_width() {
   local rest="${1//[[:ascii:]]/}" c cp lo hi mid i extra=0
   __DW=${#1}
   for (( i = 0; i < ${#rest}; i++ )); do
     c="${rest:i:1}"
     # The code point, in a UTF-8 locale. In any other, bytes, all below
-    # the first wide range, so the string simply measures as it did.
+    # the first wide range, so the string measures as its length.
     printf -v cp '%d' "'$c"
     lo=0 hi=$(( ${#__WIDE_LO[@]} - 1 ))
     while (( lo <= hi )); do
@@ -1098,15 +1048,14 @@ __display_width() {
 # the last command left the cursor mid-line (see the end of __prompt_draw).
 
 # The PROMPT_COMMAND entry. It runs FIRST (see the bottom of this file),
-# so every hook after it reads $? — and used to read this function's
-# status rather than your last command's, which is a lie to any hook that
-# shows or acts on exit codes. It hands the real one back on the way out.
+# so every hook after it reads $? from this function. It hands your last
+# command's status back on the way out: anything else is a lie to a hook
+# that shows or acts on exit codes.
 #
 # Everything a directory with no repo needs is done here, and __prompt_draw
 # is entered only inside one. bash copies a function's whole body each time
-# it is called and sets up every local before the first test, so a call
-# that returned on its third line was 80us of the 150 a prompt outside a
-# repo took.
+# it is called and sets up every local before the first test, so an early
+# return from __prompt_draw would not be cheap.
 __prompt_render() {
   local __pr_status=$?
 
@@ -1130,9 +1079,8 @@ __prompt_render() {
 # `while read ...; done <<< "$text"` is a system call per BYTE: bash feeds
 # a here-string through a pipe, and `read` cannot take more than one byte
 # at a time from a pipe without swallowing what belongs to the next reader.
-# That made the prompt slower the dirtier the tree — 600us at 30 changed
-# files. Its own function so that IFS and noglob (`local -`) are both put
-# back on return; noglob, or a path with a * in it would expand.
+# Its own function so that IFS and noglob (`local -`) are both put back on
+# return; noglob, or a path with a * in it would expand.
 __split_lines() {
   local IFS=$'\n' -
   set -f
@@ -1156,17 +1104,15 @@ __split_lines() {
 # that setting, so one marked `all` stays out of the counts as it stays out
 # of `git status`. A diff.ignoreSubmodules of your own is overridden.
 #
-# `exec`, because without it this was two processes: bash forks a
-# subshell for the $( ), and the subshell forked again to run git. With
-# it the subshell becomes git, which saves ~300us per Enter. CI counts
-# the processes a prompt starts, which is how this was found.
+# `exec`, because without it this is two processes: bash forks a subshell
+# for the $( ), and the subshell forks again to run git. With it the
+# subshell becomes git. CI counts the processes a prompt starts.
 #
 # A function of its own, with one caller, so that there is somewhere to
 # stand in for git: the speed check in .github/ci/perf.bash replaces this
-# with a recorded status, and used to edit the `exec` out of a copy of this
-# file with sed to get the same effect. The $( ) is in here rather than
-# around the call for that check's sake too — replaced, nothing forks at
-# all — and because an exec outside one would replace your shell.
+# with a recorded status. The $( ) is in here rather than around the call
+# for that check's sake too — replaced, nothing forks at all — and
+# because an exec outside one would replace your shell.
 __git_status() {
   __GIT_STATUS=$(exec git -c diff.ignoreSubmodules=dirty --no-optional-locks \
                    status --porcelain=v2 --branch 2>/dev/null)
@@ -1175,9 +1121,8 @@ __git_status() {
 __prompt_draw() {
   local line xy ab text
   local head="" oid="" staged=0 unstaged=0 untracked=0 unmerged=0 ahead=0 behind=0
-  # The upstream's NAME, not a flag. porcelain v2 hands it over for free
-  # and the merge check below needs something to merge against; emptiness
-  # still answers the "is there an upstream at all" question a flag did.
+  # The upstream's NAME, not a flag: the merge check below needs something
+  # to merge against, and emptiness says there is no upstream at all.
   local upstream=""
 
   __git_status || return
@@ -1200,8 +1145,7 @@ __prompt_draw() {
                          [[ "${xy:1:1}" == . ]] || (( ++unstaged )) ;;
       '? '*)             (( ++untracked )) ;;
       # u = unmerged: a path an operation left conflicted. It has neither
-      # staged nor unstaged meaning, and it used to fall through this case
-      # entirely, so a merge with conflicts in it drew nothing at all.
+      # staged nor unstaged meaning.
       'u '*)             (( ++unmerged )) ;;
     esac
   done
@@ -1209,13 +1153,11 @@ __prompt_draw() {
   # An unborn branch reports "(initial)" — a placeholder, not a sha, and
   # nothing to ask GitHub about.
   [[ "$oid" == '(initial)' ]] && oid=""
-  # porcelain v2 says "(detached)" where the old prompt showed
-  # `git rev-parse --short`, which picks its length by ambiguity. Seven is
-  # what it returns for repos this size.
+  # porcelain v2 says "(detached)", so the sha is shown instead, cut to
+  # seven characters.
   #
   # prot_branch stays empty while detached, because what is displayed then
-  # is a sha, and protection rules attach to branch names. Asking GitHub
-  # whether a sha is protected is not a question it has an answer to.
+  # is a sha, and protection rules attach to branch names.
   local prot_branch=""
   __git_state
   if [[ "$head" == '(detached)' ]]; then
@@ -1248,8 +1190,7 @@ __prompt_draw() {
     (( w_staged = ${#text} + 2 ))
   fi
   # "unstaged", not "modified": porcelain v2's Y column is literally the
-  # unstaged state, and the pair reads as one idea next to "N staged"
-  # where "modified" invited the question of modified-versus-what.
+  # unstaged state, and the word pairs with "N staged".
   if (( unstaged )); then
     text="${unstaged} unstaged"
     r_unstaged="${__C_UNSTAGED}${text}${__C_OFF}  "
@@ -1257,32 +1198,25 @@ __prompt_draw() {
   fi
   # Counts porcelain ENTRIES, not files. Git's default -unormal collapses
   # an untracked directory into one `?` line, so a new build/ holding 500
-  # files reads as 1. That is the more useful number — it counts things
-  # you would have to act on, and one .gitignore line covers that
-  # directory — but it is not a file count, and nothing here should imply
-  # it is. Making it a true file count means -uall, which is the untracked
-  # mode that actually costs time on a large tree, spent to buy a number
-  # whose only distinct behaviour is being alarming.
+  # files reads as 1: the things you would have to act on. A true file
+  # count means -uall, the untracked mode that costs time on a large tree.
   if (( untracked )); then
     text="${untracked} untracked"
     r_untracked="${__C_UNTRACKED}${text}${__C_OFF}  "
     (( w_untracked = ${#text} + 2 ))
   fi
-  # One segment, not two, because they are one idea and the fitting pass
-  # drops them together: 🔼 alone after 🔽 was dropped would read as "you
-  # are only ahead", which is a different and wrong statement. Two
-  # independent ifs inside it, though, not an if/elif with a third glyph
-  # for the both-at-once case — seeing 🔼 and 🔽 together IS the diverged
-  # signal, and the counts cannot be read in the wrong order the way a
-  # single 🔄2/3 could be.
+  # One segment, not two, because the fitting pass drops them together: 🔼
+  # alone after 🔽 was dropped would read as "you are only ahead", which is
+  # a different and wrong statement. Two independent ifs inside it, not a
+  # third glyph for both at once: seeing 🔼 and 🔽 together IS the diverged
+  # signal.
   if (( ahead )); then
     r_sync="${__I_AHEAD}${ahead}"
     (( w_sync = ${#ahead} + __IW_AHEAD ))
   fi
   if (( behind )); then
     # ONE space between the arrows, where every other gap on this line is
-    # two. Two made them read as two separate segments; they are one fact
-    # about one relationship, and the tighter gap is what says so.
+    # two: they are one segment.
     [[ -n "$r_sync" ]] && { r_sync+=" "; (( ++w_sync )); }
     r_sync+="${__I_BEHIND}${behind}"
     (( w_sync += ${#behind} + __IW_BEHIND ))
@@ -1291,20 +1225,17 @@ __prompt_draw() {
   # for the pair rather than once per arrow.
   [[ -n "$r_sync" ]] && { r_sync+="  "; (( w_sync += 2 )); }
 
-  # The bracketed slot reports this repo's relationship with its remote.
-  # Usually that is CI status; when there is nothing to have a
-  # relationship WITH, it says so instead, and there is no point asking
+  # The bracketed slot is CI status, or, where the repo has no remote at
+  # all, a warning: nothing here is backed up. There is no point asking
   # GitHub about a repo GitHub has never heard of.
   #
   # Keyed on "no remote configured", NOT on "no upstream". A branch you
   # have created and not yet pushed has no upstream and is completely
-  # normal — warning about that would nag on every new branch. No remote
-  # at all is the condition worth surfacing: nothing here is backed up.
+  # normal — warning about that would nag on every new branch.
   #
-  # The globe/lock and shield are gated on the same condition, and not
-  # only to save the calls: a repo with no remote has no GitHub
-  # visibility to report and no rules that could apply to it, so the
-  # honest rendering of both is nothing at all.
+  # The globe/lock and shield are gated on the same condition: a repo with
+  # no remote has no GitHub visibility to report and no rules that could
+  # apply to it.
   local r_vis="" w_vis=0 r_shield="" w_shield=0
   if [[ -z "$upstream" ]] && ! __repo_has_remote; then
     text="[no origin]"
@@ -1337,20 +1268,18 @@ __prompt_draw() {
   # Everything above built the widest prompt this directory could want.
   # The right side is drawn first at column (cols - w) and PS1 is then
   # drawn over it from column 0, so anything the left side reaches, it
-  # destroys. The old guard only asked whether the right side fit the
-  # TERMINAL; it never knew the left side existed, so a busy repo in a
-  # 95-column window overwrote its own status line.
+  # destroys. Fitting the right side to the TERMINAL is not enough: it has
+  # to fit beside the left side.
   #
-  # $COLUMNS is maintained by bash itself (`shopt -s checkwinsize`,
-  # which bash 5 defaults on), which is why this does not
-  # shell out to `tput cols`. It updates on resize, so the NEXT prompt
-  # after dragging the window narrower is already fitted — the one on
-  # screen is not redrawn, because readline only repaints its last line.
+  # $COLUMNS is maintained by bash itself (`shopt -s checkwinsize`, which
+  # bash 5 defaults on), which is why this does not shell out to `tput
+  # cols`. It updates on resize, so the NEXT prompt after dragging the
+  # window narrower is already fitted — the one on screen is not redrawn,
+  # because readline only repaints its last line.
   local cols="${COLUMNS:-80}"
 
-  # The left side's own text is never shortened. Losing a character of
-  # the path, the machine name or the conda env to make room for a status
-  # glyph is a bad trade — those are how you know WHERE you are.
+  # The left side's own text is never shortened: the path, the machine
+  # name and the conda env are how you know WHERE you are.
   #
   # Measured off PS1 itself: the part before ${__PS1_GIT} — or before its
   # first line break, for a PS1 with no branch in it — expanded by ${x@P},
@@ -1359,9 +1288,7 @@ __prompt_draw() {
   # from the template (${x@P} drops the markers but keeps what they wrap),
   # then the \001..\002 runs that variables such as __PS1_CONDA carry.
   # One template, so neither editing PS1 nor overriding it after sourcing
-  # can skew the fitting. This used to keep a copy of its own, '\u@\h \w',
-  # plus a hand count for the conda prefix; before that it re-derived
-  # \u \h \w by hand, which turned ${HOME}2 into ~2.
+  # can skew the fitting.
   #
   # The template half depends on nothing but PS1's own text, so it is
   # remembered until PS1 changes; only the expansion runs every time.
@@ -1399,24 +1326,20 @@ __prompt_draw() {
   fi
   [[ -n "$__git_op" ]] && (( w_branch += ${#__git_op} + 1 ))
 
-  # Least useful goes first. The order is deliberate and runs roughly
-  # "housekeeping before warnings, warnings before identity". Dirty-state
-  # counts go first — `git status` answers those on demand. Then
-  # ahead/behind. Then CI, which is a fact about a commit you already
-  # pushed. Then repo visibility, which is stable context you rarely need
-  # reminding of. `N conflicting` outlives all of them because it is the
-  # only one warning about damage you are about to do, and `N unmerged`
-  # outlives that because it is damage already done. 🛡️ outlives both
-  # because committing to a protected branch is a mistake you make BEFORE
-  # you read a status line. The branch name is last: it is the single
-  # most useful thing here, and a prompt that has lost everything else is
-  # still worth having with it.
+  # Least useful goes first. Dirty-state counts go first — `git status`
+  # answers those on demand. Then ahead/behind. Then CI, which is a fact
+  # about a commit you already pushed. Then repo visibility, which you
+  # rarely need reminding of. `N conflicting` outlives all of them because
+  # it is the only one warning about damage you are about to do, and `N
+  # unmerged` outlives that because it is damage already done. 🛡️ outlives
+  # both because committing to a protected branch is a mistake you make
+  # BEFORE you read a status line. The branch name is last: a prompt that
+  # has lost everything else is still worth having with it.
   #
   # Dropping a piece empties its r_ AND zeroes its w_, so the widths are
-  # the one record of what is left and every sum below is taken from them.
-  # Tracking a running total beside them is how the right side once went
-  # undrawn: the total said it fit, the widths still counted the dropped
-  # globe, and the final check believed the widths.
+  # the one record of what is left. The final check below adds them up
+  # again and does not reuse the loop's running total: if the two ever
+  # disagreed, the right side would go undrawn.
   local seg n
   local total=$(( lw + w_vis + w_branch + w_shield + w_unmerged + w_staged
                   + w_unstaged + w_untracked + w_sync + w_conflict + w_gh ))
@@ -1457,8 +1380,7 @@ __prompt_draw() {
   return 0
 }
 
-# PS1: left side + second line
-# Branch is on the left after the path. White dollar sign.
+# PS1: the left side, then a second line to type on.
 #
 # Single-quoted, so ${__PS1_CONDA} and ${__PS1_GIT} are expanded at prompt
 # time rather than right now. That is safe against hostile branch names:
