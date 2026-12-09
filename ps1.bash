@@ -72,6 +72,10 @@ export CONDA_CHANGEPS1=false
 #
 # Everything else in this file -- every __name -- is internal and may change.
 #
+# It runs in your shell, with your options. Under `set -u` an unset
+# variable is an error on every Enter, so anything that may be unset is
+# read as ${name-}.
+#
 # Colours become real ESC bytes rather than the string "\033": building the
 # prompt from actual control characters means `printf '%s'` is enough,
 # where `printf '%b'` would also expand any backslash in the data printed.
@@ -295,8 +299,9 @@ __cache_read() {
   (( ${#__CACHE_FIELDS[@]} )) || return 0
   __CACHE_EXPIRES="${__CACHE_FIELDS[-1]}"
   unset '__CACHE_FIELDS[-1]'
+  # A leading zero too: `(( ))` reads 08 as octal, and prints an error.
   case "$__CACHE_EXPIRES" in
-    '' | *[!0-9]*) __CACHE_EXPIRES=0 ;;
+    '' | *[!0-9]* | 0?*) __CACHE_EXPIRES=0 ;;
   esac
   return 0
 }
@@ -334,7 +339,7 @@ __cache_get() {
   local __cg_pend=""
   [[ -f "$__cg_pending" ]] && read -r __cg_pend < "$__cg_pending"
   case "$__cg_pend" in
-    '' | *[!0-9]*) __cg_pend=0 ;;
+    '' | *[!0-9]* | 0?*) __cg_pend=0 ;;
   esac
   (( __cg_now - __cg_pend > __CACHE_PENDING_TTL )) || return 0
 
@@ -349,7 +354,11 @@ __cache_get() {
   # 2>/dev/null FIRST: the directory can still be unwritable, redirections
   # are applied left to right, and the other order leaks the failure to the
   # terminal mid-prompt.
-  printf '%s' "$__cg_now" 2>/dev/null > "$__cg_pending"
+  #
+  # No marker, no refresh. Where the marker cannot be written the answer
+  # cannot be either (another user's XDG_RUNTIME_DIR after `su`, a full
+  # tmpfs, a read-only home), and a refresh would start on every Enter.
+  printf '%s' "$__cg_now" 2>/dev/null > "$__cg_pending" || return 0
 
   # Launched from inside a subshell, not as a bare `... & disown`. An
   # interactive shell announces a background job as "[1] 12345" on stderr,
@@ -370,7 +379,7 @@ __cache_get() {
 # feed their fields to its arithmetic. XDG_RUNTIME_DIR is the user's own
 # 0700 tmpfs on systemd machines, cleared at logout like /tmp; the cache
 # directory is the fallback where there is none.
-__PS1_CACHE_ROOT="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/ps1"
+__PS1_CACHE_ROOT="${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-${HOME-}/.cache}}/ps1"
 
 # ─── GitHub Actions (on by default; export GH_PROMPT=0 to hide) ─────
 #
@@ -402,6 +411,11 @@ __GH_TTL=60           # seconds before a cached answer is refreshed
 # github.com that gh holds no login for. Runs only in the detached
 # refresh, so it forks freely.
 #
+# A branch can track a URL instead of a remote: `gh pr checkout` writes a
+# fork's URL there. That is no remote, so origin answers, and on purpose:
+# a pull request's check runs are on the repo it was opened against, and
+# the fork has none.
+#
 # Not a bare `gh repo view`, which this used to be. That makes gh pick a
 # remote by its OWN ranking, where a remote named `upstream` outranks
 # origin — so in a fork it answered for the parent repo, and the globe,
@@ -419,6 +433,7 @@ __gh_remote() {
   # `.` means it tracks another LOCAL branch — there is no remote in that.
   [[ -z "$remote" || "$remote" == . ]] && remote=origin
   url=$(git remote get-url "$remote" 2>/dev/null) \
+    || url=$(git remote get-url origin 2>/dev/null) \
     || url=$(git remote get-url "$(git remote 2>/dev/null | head -n 1)" 2>/dev/null) \
     || return 1
 
@@ -430,6 +445,8 @@ __gh_remote() {
     *)     return 1 ;;  # a path on disk
   esac
   path="${path%/}"; path="${path%.git}"
+  # git@github.com:/owner/repo is the same repo to git, and a 404 to the API.
+  while [[ "$path" == /* ]]; do path="${path#/}"; done
   # GitHub's ssh-over-443 endpoint is github.com under another name.
   [[ "$host" == ssh.github.com ]] && host=github.com
   [[ -n "$host" && "$path" == */* ]] || return 1
@@ -505,7 +522,7 @@ __gh_segment() {
   __gh_out=""
   __gh_w=0
 
-  [[ "$GH_PROMPT" == "1" ]] || return
+  [[ "${GH_PROMPT-}" == "1" ]] || return
   local sha="$1" branch="$2" now="$3"
   [[ -n "$sha" ]] || return
   (( __HAS_GH && __HAS_JQ )) || return
@@ -539,8 +556,8 @@ __gh_read() {
   local key="${__GIT_TOPLEVEL//\//%}#${sha}"
   __cache_get "$__GH_CACHE_DIR" "$__GH_TTL" "$key" "$now" __gh_refresh "$sha" "$branch"
 
-  local s="${__CACHE_FIELDS[0]}" t="${__CACHE_FIELDS[1]}" sym="${__CACHE_FIELDS[2]}"
-  local run_epoch="${__CACHE_FIELDS[3]}" skipped="${__CACHE_FIELDS[4]}"
+  local s="${__CACHE_FIELDS[0]-}" t="${__CACHE_FIELDS[1]-}" sym="${__CACHE_FIELDS[2]-}"
+  local run_epoch="${__CACHE_FIELDS[3]-}" skipped="${__CACHE_FIELDS[4]-}"
 
   [[ -n "$s" && -n "$t" ]] || return 0
 
@@ -553,12 +570,13 @@ __gh_read() {
   # into the middle of the prompt, once per Enter, until the entry is
   # rewritten. It happens at prompt time, not source time, so the CI check
   # that sourcing is silent cannot see it, and the guard has to live here.
-  # Anything non-numeric is treated as absent.
+  # Anything non-numeric is treated as absent, and so is a number with a
+  # leading zero, which is all digits and still that error.
   case "$run_epoch" in
-    *[!0-9]*) run_epoch="" ;;
+    *[!0-9]* | 0?*) run_epoch="" ;;
   esac
   case "$skipped" in
-    '' | *[!0-9]*) skipped=0 ;;
+    '' | *[!0-9]* | 0?*) skipped=0 ;;
   esac
 
   local emoji emoji_w
@@ -672,7 +690,7 @@ __repo_meta_refresh() {
 __repo_meta_segment() {
   local branch="$1" now="$2"
   # Forgetting as well as clearing: switched back on, it reads afresh.
-  if [[ "$GH_PROMPT" != "1" ]] || (( ! __HAS_GH )); then
+  if [[ "${GH_PROMPT-}" != "1" ]] || (( ! __HAS_GH )); then
     __repo_pre="" __repo_post="" __repo_pre_w=0 __repo_post_w=0 __RM_MEMO=""
     return 0
   fi
@@ -691,7 +709,7 @@ __repo_meta_segment() {
   __cache_get "$__GH_REPO_CACHE_DIR" "$__GH_REPO_TTL" "$key" "$now" \
     __repo_meta_refresh "$branch"
 
-  local vis="${__CACHE_FIELDS[0]}" prot="${__CACHE_FIELDS[1]}"
+  local vis="${__CACHE_FIELDS[0]-}" prot="${__CACHE_FIELDS[1]-}"
 
   # Internal is an org repo visible to that org and nobody else. It is not
   # public, so it reads as the lock rather than inventing a third glyph.
@@ -794,7 +812,7 @@ __merge_segment() {
     __merge_refresh "$upstream"
   __MG_EXPIRES=$__CACHE_EXPIRES
 
-  local files="${__CACHE_FIELDS[0]}"
+  local files="${__CACHE_FIELDS[0]-}"
 
   case "$files" in
     '' | *[!0-9]* | 0) return ;;
@@ -824,6 +842,17 @@ __merge_segment() {
 #                            spawned from git hooks have these set, so
 #                            they bypass the fast path entirely.
 #
+# $PWD is the path you typed, and git works from the real one. They part
+# at a symlink: under ~/.config/nvim -> ~/dotfiles/nvim the parents of
+# $PWD never reach ~/dotfiles/.git, and can reach some other repo's. So
+# where a symlink is met before any .git, the real path is walked instead.
+# A symlink ABOVE the .git that was found changes nothing.
+#
+# Which of the two to walk is worked out once per directory, in
+# __walk_start, and remembered: looking for the symlink is a test per
+# parent, and asking for the real path is a fork. A directory that needs
+# neither costs one string comparison from then on.
+#
 # Sets __GIT_TOPLEVEL and __GIT_DIR as a side effect, which saves asking
 # git for them. __GIT_DIR is the directory git keeps THIS worktree's state
 # in: .git itself, or, where .git is a file (a linked worktree or a
@@ -832,11 +861,12 @@ __in_git_tree() {
   __GIT_TOPLEVEL="" __GIT_DIR=""
   # Let git answer whenever the environment overrides where the repo is.
   # $PWD stands in for the worktree there: it only has to key the caches.
-  if [[ -n "$GIT_DIR" || -n "$GIT_WORK_TREE" ]]; then
-    __GIT_TOPLEVEL="$PWD" __GIT_DIR="$GIT_DIR"
+  if [[ -n "${GIT_DIR-}" || -n "${GIT_WORK_TREE-}" ]]; then
+    __GIT_TOPLEVEL="$PWD" __GIT_DIR="${GIT_DIR-}"
     return 0
   fi
-  local d="$PWD" line
+  local d="$PWD" line=""
+  [[ "$d" == "${__WALK_PLAIN-}" ]] || { __walk_start; d="$__WALK_FROM"; }
   while :; do
     # -e first, one stat per parent; -d and -f only once something is there.
     if [[ -e "$d/.git" ]]; then
@@ -848,10 +878,41 @@ __in_git_tree() {
       fi
       return 0
     fi
-    [[ -z "$d" || "$d" == / ]] && return 1
+    # Stops at / and at a path that is empty or not absolute, which has no
+    # parent to go up to and would otherwise be walked forever.
+    [[ "$d" == /?* ]] || return 1
     d="${d%/*}"
     [[ -z "$d" ]] && d=/
   done
+}
+
+# __walk_start
+# Sets __WALK_FROM to the path __in_git_tree walks up from in this
+# directory: $PWD, or the real path when a symlink comes before any .git
+# on the way up. Remembers a $PWD that needs no resolving in __WALK_PLAIN,
+# and one that does in __WALK_FOR.
+__walk_start() {
+  # Resolved on an earlier prompt, and the real path it gave is still this
+  # directory (-ef: the same inode). A link pointed somewhere else and
+  # re-entered with `cd .` is not.
+  [[ "$PWD" == "${__WALK_FOR-}" && "$__WALK_FROM" -ef . ]] && return 0
+  __WALK_PLAIN="" __WALK_FOR="" __WALK_FROM="$PWD"
+  local d="$PWD"
+  while :; do
+    [[ -e "$d/.git" ]] && break
+    if [[ -L "$d" ]]; then
+      # The x keeps a newline that ends a directory's name from being
+      # stripped by $( ). Empty when the directory is gone.
+      __WALK_FROM=$(pwd -P 2>/dev/null && printf x) || __WALK_FROM=""
+      __WALK_FROM="${__WALK_FROM%$'\n'x}"
+      __WALK_FOR="$PWD"
+      return 0
+    fi
+    [[ "$d" == /?* ]] || break
+    d="${d%/*}"
+    [[ -z "$d" ]] && d=/
+  done
+  __WALK_PLAIN="$PWD"
 }
 
 # __repo_has_remote
@@ -861,8 +922,12 @@ __in_git_tree() {
 # Only reached when the branch has no upstream, so the common case pays
 # nothing. Anything it cannot read counts as "has a remote", because the
 # warning this drives should never fire on a guess.
+#
+# git reads a section name in any case and with any indentation, and still
+# takes the old `[remote.origin]` spelling, so all three count. IFS is set
+# so that `read` trims the indentation whatever the shell's IFS is.
 __repo_has_remote() {
-  local dir="$__GIT_DIR" common line
+  local dir="$__GIT_DIR" common="" line IFS=$' \t\n'
   # A linked worktree's own git directory holds no config: `commondir`
   # points at the main repo's, which does.
   if [[ -f "$dir/commondir" ]]; then
@@ -871,8 +936,8 @@ __repo_has_remote() {
   fi
   local cfg="$dir/config"
   [[ -n "$__GIT_DIR" && -f "$cfg" ]] || return 0
-  while IFS= read -r line; do
-    [[ "$line" == '[remote '* ]] && return 0
+  while read -r line; do
+    [[ "$line" == '['[Rr][Ee][Mm][Oo][Tt][Ee][[:blank:].]* ]] && return 0
   done < "$cfg"
   return 1
 }
@@ -891,7 +956,7 @@ __repo_has_remote() {
 # (this worktree's) and not the main repo's.
 __git_state() {
   __git_op="" __git_op_head=""
-  local g="$__GIT_DIR" line step="" total=""
+  local g="$__GIT_DIR" line="" step="" total=""
   [[ -n "$g" ]] || return 0
 
   if [[ -d "$g/rebase-merge" ]]; then
@@ -1029,6 +1094,8 @@ __display_width() {
 # Sets __PS1_CONDA and __PS1_GIT for PS1 to read, then prints the right
 # side at the right edge using ANSI cursor positioning (\033[{col}G)
 # followed by a carriage return, so PS1 redraws over it from column 0.
+# Where it prints the right side it first moves to a line of its own, if
+# the last command left the cursor mid-line (see the end of __prompt_draw).
 
 # The PROMPT_COMMAND entry. It runs FIRST (see the bottom of this file),
 # so every hook after it reads $? — and used to read this function's
@@ -1044,7 +1111,7 @@ __prompt_render() {
   local __pr_status=$?
 
   __PS1_CONDA=""
-  if [[ -n "$CONDA_DEFAULT_ENV" ]]; then
+  if [[ -n "${CONDA_DEFAULT_ENV-}" ]]; then
     __PS1_CONDA="${__NP_ON}${__C_CONDA}${__NP_OFF}(${CONDA_DEFAULT_ENV})${__NP_ON}${__C_OFF}${__NP_OFF} "
   fi
 
@@ -1081,10 +1148,13 @@ __split_lines() {
 # taking the index lock, so pressing Enter cannot contend with a rebase
 # running in another terminal.
 #
-# --ignore-submodules=dirty keeps git from starting another git in each
+# diff.ignoreSubmodules=dirty keeps git from starting another git in each
 # submodule to look for edits there. A submodule on a commit other than the
 # recorded one still counts as changed; edits inside it show in its own
-# prompt.
+# prompt. Given as -c, a default, and not as --ignore-submodules, which
+# overrides: a submodule you have set `submodule.<name>.ignore` on keeps
+# that setting, so one marked `all` stays out of the counts as it stays out
+# of `git status`. A diff.ignoreSubmodules of your own is overridden.
 #
 # `exec`, because without it this was two processes: bash forks a
 # subshell for the $( ), and the subshell forked again to run git. With
@@ -1098,8 +1168,8 @@ __split_lines() {
 # around the call for that check's sake too — replaced, nothing forks at
 # all — and because an exec outside one would replace your shell.
 __git_status() {
-  __GIT_STATUS=$(exec git --no-optional-locks status --porcelain=v2 --branch \
-                   --ignore-submodules=dirty 2>/dev/null)
+  __GIT_STATUS=$(exec git -c diff.ignoreSubmodules=dirty --no-optional-locks \
+                   status --porcelain=v2 --branch 2>/dev/null)
 }
 
 __prompt_draw() {
@@ -1372,8 +1442,16 @@ __prompt_draw() {
     __PS1_GIT=" ${r_vis}${__NP_ON}${__C_BRANCH}${__NP_OFF}${r_branch}${__NP_ON}${__C_OFF}${__NP_OFF}${op}${r_shield}"
   fi
 
+  # The right side ends with \r, so PS1 is drawn from column 0 of this
+  # line, over whatever a command left on it by not ending its output with
+  # a newline. So first, zsh's way of keeping that output without asking
+  # the terminal where the cursor is: a reverse-video % and then spaces to
+  # one short of the full width. From column 0 that stops in the last
+  # column, and the \r and the erase that follow wipe it. From anywhere
+  # else it wraps onto the next line, which leaves the output, and the %
+  # that says it ended without a newline, on the line above.
   if (( w > 0 && lw + w_vis + w_branch + w_shield + w < cols )); then
-    printf '\033[%dG%s\r' $(( cols - w )) \
+    printf '\033[7m%%\033[27m%*s\r\033[K\033[%dG%s\r' $(( cols - 1 )) '' $(( cols - w )) \
       "${r_unmerged}${r_staged}${r_unstaged}${r_untracked}${r_sync}${r_conflict}${r_gh}"
   fi
   return 0
@@ -1397,7 +1475,7 @@ PS1='${__PS1_CONDA}\[${__C_HOST}\]\u@\h\[${__C_OFF}\] \[${__C_PATH}\]\w\[${__C_O
 # have been -- and a plain `PROMPT_COMMAND=` would throw theirs away with no
 # error, in whichever order the two were sourced. The guard (zoxide's own
 # pattern) keeps re-sourcing this file into a live shell idempotent.
-case ";${PROMPT_COMMAND};" in
+case ";${PROMPT_COMMAND-};" in
   *";__prompt_render;"*) : ;;
   *) PROMPT_COMMAND="__prompt_render${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
 esac

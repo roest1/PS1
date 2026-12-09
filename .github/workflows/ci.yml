@@ -84,7 +84,8 @@ jobs:
           t=$(mktemp -d); cd "$t"
           git init -q -b main r && cd r
           git init -q sub; echo a > sub/a; git -C sub add a; git -C sub commit -qm one
-          git -c advice.addEmbeddedRepo=false add sub; git commit -qm init
+          printf '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n' > .gitmodules
+          git -c advice.addEmbeddedRepo=false add sub .gitmodules; git commit -qm init
           echo b > sub/a; echo new > sub/b
           out=$(render); echo "$out"
           want 'LEFT= main'
@@ -95,6 +96,134 @@ jobs:
           git add sub
           out=$(render); echo "$out"
           want '1 staged'
+          # One you have told git to ignore stays out of the counts, as it
+          # stays out of `git status`.
+          git commit -qm two
+          git config submodule.sub.ignore all
+          echo c > sub/a; git -C sub commit -qam three
+          [ -z "$(git status --porcelain)" ] || { echo "test setup: git itself reports the submodule"; exit 1; }
+          out=$(render); echo "$out"
+          if grep -q 'unstaged' <<<"$out"; then echo "counted a submodule git was told to ignore"; exit 1; fi
+          echo "ok"
+
+      # The right side ends by returning to column 0, and PS1 is drawn from
+      # there: over the last line of a command's output, if it did not end in
+      # a newline. So the right side is preceded by zsh's end-of-line mark,
+      # which moves to a fresh line only when the cursor is not at column 0.
+      - name: Marks output that did not end in a newline
+        run: |
+          set -euo pipefail
+          t=$(mktemp -d); cd "$t"
+          git init -q -b main r && cd r; git commit -q --allow-empty -m one
+          draw() { COLUMNS=200 bash --norc --noprofile -c 'source "$GITHUB_WORKSPACE/ps1.bash"; __prompt_render'; }
+          # Reverse-video %, one space short of the 200 columns, back to
+          # column 0, erase the line; then the right side.
+          mark=$(printf '\033[7m%%\033[27m%199s\r\033[K\033[' '')
+          got=$(draw)
+          case "$got" in
+            "$mark"*'[no origin]'*) ;;
+            *) echo "no end-of-line mark before the right side:"; printf '%s' "$got" | od -c | head -n 20; exit 1 ;;
+          esac
+          # Nothing on the right, nothing printed: the mark is the right side's.
+          git remote add origin git@github.com:me/app.git
+          got=$(draw)
+          [ -z "$got" ] || { echo "printed with no right side to draw:"; printf '%s' "$got" | od -c | head; exit 1; }
+          echo "ok"
+
+      # $PWD keeps the symlinks you came through, and git works from the real
+      # path, so below a symlink the parents of $PWD are not the repo's.
+      - name: Finds the repo through a symlink
+        run: |
+          set -euo pipefail
+          source .github/ci/lib.bash
+          t=$(mktemp -d); cd "$t"
+          git init -q -b main r; git -C r commit -q --allow-empty -m one
+          mkdir r/sub; echo new > r/sub/f
+          ln -s "$t/r/sub" link; cd "$t/link"
+          out=$(render); echo "$out"
+          want 'LEFT= main'; want '1 untracked'
+          # The link inside another repo, which is mid-merge: everything
+          # shown is r's, not r's branch with the other repo's operation.
+          git init -q -b outer "$t/o"; git -C "$t/o" commit -q --allow-empty -m one
+          git -C "$t/o" rev-parse HEAD > "$t/o/.git/MERGE_HEAD"
+          ln -s "$t/r/sub" "$t/o/link"; cd "$t/o/link"
+          out=$(render); echo "$out"
+          grep -qx 'LEFT= main' <<<"$out" || { echo "read another repo's state through the link"; exit 1; }
+          want '1 untracked'
+          # Pointed somewhere else and re-entered, in one shell: the path
+          # remembered for this directory is no longer this directory.
+          git init -q -b other "$t/r2"; git -C "$t/r2" commit -q --allow-empty -m one; mkdir "$t/r2/sub"
+          git -C "$t/r" rev-parse HEAD > "$t/r/.git/MERGE_HEAD"
+          out=$(render "__prompt_render >/dev/null; ln -sfn '$t/r2/sub' '$t/o/link'; cd ."); echo "$out"
+          grep -qx 'LEFT= other' <<<"$out" || { echo "kept the path the link used to point to"; exit 1; }
+          # A $PWD with no parent to walk up to ends the walk.
+          timeout 10 bash --norc --noprofile -c 'source "$GITHUB_WORKSPACE/ps1.bash"; PWD=relative; __prompt_render' \
+            || { echo "a relative \$PWD hung the prompt, or failed it"; exit 1; }
+          echo "ok"
+
+      # The warning says nothing here is backed up, so it must not appear on
+      # a guess: git reads a section header indented, in any case, and in the
+      # old dotted form.
+      - name: "[no origin] only without a remote"
+        run: |
+          set -euo pipefail
+          source .github/ci/lib.bash
+          t=$(mktemp -d); cd "$t"
+          git init -q -b main r && cd r; git commit -q --allow-empty -m one
+          out=$(render); echo "$out"
+          want '[no origin]'
+          cp .git/config "$t/config"
+          for header in '\t[remote "origin"]' '[REMOTE "origin"]' '[remote.origin]'; do
+            printf "$header"'\n\turl = git@github.com:me/app.git\n' >> .git/config
+            [ "$(git remote)" = origin ] || { echo "test setup: git sees no remote under $header"; exit 1; }
+            out=$(render); echo "$out"
+            if grep -qF '[no origin]' <<<"$out"; then echo "missed the remote under: $header"; exit 1; fi
+            cp "$t/config" .git/config
+          done
+          echo "ok"
+
+      # It runs in the user's shell, with the user's options: under `set -u`
+      # one unset variable is an error on every Enter. Sourced and drawn
+      # with everything it reads unset, in a repo with every segment, in one
+      # with no remote, and outside any.
+      - name: Runs under set -u
+        run: |
+          set -euo pipefail
+          source .github/ci/lib.bash
+          t=$(mktemp -d); mkdir "$t/bin"
+          cat > "$t/bin/gh" <<'EOF'
+          #!/bin/bash
+          case "$*" in
+            *" -q .visibility") echo public ;;
+            *"/branches/"*) echo true ;;
+            *"/commits/"*) echo '{"check_runs":[{"status":"completed","conclusion":"success","completed_at":"2026-01-01T00:00:00Z"}]}' ;;
+          esac
+          EOF
+          chmod +x "$t/bin/gh"
+          export PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run"
+          cd "$t"
+          git init -q --bare up.git; git clone -q up.git a 2>/dev/null; git clone -q up.git b 2>/dev/null
+          echo a > a/f; git -C a add f; git -C a commit -qm a; git -C a push -q origin HEAD:main
+          git -C b fetch -q; git -C b checkout -q -B main origin/main
+          echo a2 > a/f; git -C a commit -qam a2; git -C a push -q origin HEAD:main
+          echo b > b/f; git -C b commit -qam b; git -C b fetch -q
+          git -C b remote set-url origin git@github.com:me/app.git
+          echo new > b/new
+          git init -q -b main bare-of-remotes; git -C bare-of-remotes commit -q --allow-empty -m one
+          out=$(env -u PROMPT_COMMAND -u CONDA_DEFAULT_ENV -u GIT_DIR -u GIT_WORK_TREE -u COLUMNS -u GH_PROMPT \
+            bash --norc --noprofile -c "
+              set -u
+              source '$GITHUB_WORKSPACE/ps1.bash'; source '$GITHUB_WORKSPACE/.github/ci/lib.bash'
+              COLUMNS=200
+              cd '$t/b'; __prompt_render >/dev/null; settle; __prompt_render >/dev/null; settle
+              __prompt_render; printf '\nLEFT=%s\n' \"\$__PS1_GIT\"
+              cd '$t/bare-of-remotes'; __prompt_render; printf '\n'
+              cd /; __prompt_render
+              : \"\${PS1@P}\"" 2>&1 | strip)
+          echo "$out"
+          if grep -qiE 'unbound|error|syntax' <<<"$out"; then echo "an unset variable was read"; exit 1; fi
+          # Every segment drew, the background refreshes included.
+          for w in '1 untracked' '🔼1 🔽1' '1 conflicting' '[1/1 ✅' 'LEFT= 🌍 main 🛡️' '[no origin]'; do want "$w"; done
           echo "ok"
 
       # The PS1_* variables are the public interface: an override must take
@@ -225,6 +354,36 @@ jobs:
           out=$(prompt); out=$(prompt)
           n=$(grep -c "commits/$NO_RUNS_SHA/" "$GHLOG")
           [ "$n" = 1 ] || { echo "a commit with no runs was fetched $n times"; exit 1; }
+
+          # Which repo a branch belongs to. `alpha` sorts first, and is never
+          # the answer below. A branch per case: each has its own cache entry.
+          git remote add alpha https://github.com/other/thing.git
+          asked() {  # <branch> <repo it should ask about>
+            git checkout -q "$1"; : > "$GHLOG"; out=$(prompt)
+            grep -qE "repos/$2[ /]" "$GHLOG" || { echo "$1: did not ask about $2"; cat "$GHLOG"; exit 1; }
+            if grep -q 'other/thing' "$GHLOG"; then echo "$1: asked about the first remote"; cat "$GHLOG"; exit 1; fi
+          }
+          # `gh pr checkout` of a fork's pull request tracks a URL, not a
+          # remote. Its check runs are on the repo it was opened against.
+          git branch -q pr; git config branch.pr.remote https://github.com/forker/app.git
+          git config branch.pr.merge refs/heads/pr
+          asked pr me/app
+          # A remote that is gone falls back to origin before any other.
+          git branch -q orphan; git config branch.orphan.remote gone
+          git config branch.orphan.merge refs/heads/orphan
+          asked orphan me/app
+          # git@github.com:/me/app.git is the same repo to git.
+          git remote set-url origin git@github.com:/me/app.git
+          git branch -q slash
+          asked slash me/app
+
+          # A damaged entry must not reach the arithmetic: 08 is all digits,
+          # and still an error there, printed on every Enter.
+          for f in "$XDG_RUNTIME_DIR"/ps1/gh_status/*; do
+            echo '08|09|ok|08|08|09999999999' > "$f"
+          done
+          out=$(render); echo "$out"
+          if grep -qiE 'error|value too great' <<<"$out"; then echo "a damaged cache entry printed an error"; exit 1; fi
           echo "ok"
 
       # gh is looked for on the first prompt, and again only when PATH
@@ -291,6 +450,28 @@ jobs:
             grep -qxF "$line" <<<"$out" || { echo "missing: $line"; exit 1; }
           done
           want '[1/1 ✅'
+          echo "ok"
+
+      # Where the cache cannot be written a refresh has nowhere to put its
+      # answer, so none may start: it would start again on every Enter.
+      - name: No refresh when the cache cannot be written
+        run: |
+          set -euo pipefail
+          source .github/ci/lib.bash
+          t=$(mktemp -d); mkdir "$t/bin"
+          printf '#!/bin/bash\necho "$*" >> "$GHLOG"\n' > "$t/bin/gh"; chmod +x "$t/bin/gh"
+          # Below a file, so that not even root, which this runs as, can make it.
+          : > "$t/file"
+          export PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/file" GHLOG="$t/gh.log"; : > "$GHLOG"
+          cd "$t" && git init -q -b main r && cd r
+          git commit -q --allow-empty -m one; git remote add origin git@github.com:me/app.git
+          # Whatever a prompt leaves running holds fd 9 open, so the $( )
+          # returns only when all of it has finished: no call is still to come.
+          out=$( { for _ in 1 2 3; do render; done; } 9>&1 )
+          echo "$out"
+          want 'LEFT= main'
+          if grep -qiE 'not a directory|cannot|denied|error' <<<"$out"; then echo "the failed write reached the terminal"; exit 1; fi
+          [ ! -s "$GHLOG" ] || { echo "refreshes ran with nowhere to store the answer:"; cat "$GHLOG"; exit 1; }
           echo "ok"
 
       # A cache key carries the repo's path, and a path deeper than a file
@@ -427,7 +608,12 @@ jobs:
           git -c advice.addEmbeddedRepo=false add sub; echo b > sub/a
           n=$(procs)
           [ "$n" = 3 ] || { echo "with a submodule, 3 prompts started $n processes, want 3"; cat "$t/strace.log"; exit 1; }
-          echo "ok: 0 outside a repo, 1 per prompt inside one"
+          # Through a symlink the real path is asked for, in a subshell: once
+          # for the directory, not once per prompt.
+          mkdir d; ln -s "$PWD/d" "$t/link"; cd "$t/link"
+          n=$(procs)
+          [ "$n" = 4 ] || { echo "through a symlink, 3 prompts started $n processes, want 4"; cat "$t/strace.log"; exit 1; }
+          echo "ok: 0 outside a repo, 1 per prompt inside one, 1 more per symlinked directory"
 
       - name: No slower than the base branch
         if: github.event_name == 'pull_request'
