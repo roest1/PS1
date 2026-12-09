@@ -44,9 +44,9 @@
 #
 #   * ONE `git status --porcelain=v2 --branch` yields branch, staged,
 #     unstaged, untracked, ahead, behind and the commit sha together. It
-#     replaced six git invocations and their wc/head/awk pipelines. (git
-#     itself spawns one more per submodule to see whether it is dirty, so
-#     a repo with N submodules costs 1+N.)
+#     replaced six git invocations and their wc/head/awk pipelines. (It
+#     is told not to look inside submodules: git spawns one more of itself
+#     for each, so a repo with N of them used to cost 1+N.)
 #   * PS1 reads VARIABLES (__PS1_GIT, __PS1_CONDA) that PROMPT_COMMAND
 #     sets. A `$(...)` in PS1 forks on every single Enter.
 #   * The right side's visible width is accumulated as the string is
@@ -1081,6 +1081,11 @@ __split_lines() {
 # taking the index lock, so pressing Enter cannot contend with a rebase
 # running in another terminal.
 #
+# --ignore-submodules=dirty keeps git from starting another git in each
+# submodule to look for edits there. A submodule on a commit other than the
+# recorded one still counts as changed; edits inside it show in its own
+# prompt.
+#
 # `exec`, because without it this was two processes: bash forks a
 # subshell for the $( ), and the subshell forked again to run git. With
 # it the subshell becomes git, which saves ~300us per Enter. CI counts
@@ -1093,7 +1098,8 @@ __split_lines() {
 # around the call for that check's sake too — replaced, nothing forks at
 # all — and because an exec outside one would replace your shell.
 __git_status() {
-  __GIT_STATUS=$(exec git --no-optional-locks status --porcelain=v2 --branch 2>/dev/null)
+  __GIT_STATUS=$(exec git --no-optional-locks status --porcelain=v2 --branch \
+                   --ignore-submodules=dirty 2>/dev/null)
 }
 
 __prompt_draw() {
