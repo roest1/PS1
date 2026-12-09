@@ -7,7 +7,7 @@ mostly points you at the real files, because reading them is the best way to lea
 The mechanism (sections 1 and 2) is bash's own and works the same on any Unix-like system:
 Linux, the BSDs, macOS with a current bash. Which files set what (section 3) is a
 convention, and conventions vary by distribution. Fedora/RHEL and Debian/Ubuntu are shown
-here, checked on Fedora 44, Debian stable and Ubuntu 24.04. Section 6 shows how to find
+here, checked on Fedora 45, Debian 13 and Ubuntu 24.04 in December 2026. Section 6 shows how to find
 the same things on any machine.
 
 ## 1. What bash does on every Enter
@@ -66,8 +66,9 @@ sets a plain `PS1`, and its `PROMPT_COMMAND` line is commented out. The colored
 **Fedora and RHEL.** bash reads **no** system file by itself. With no `~/.bashrc` you get
 bash's bare built-in `bash-5.3$`. The default `~/.bashrc` sources **`/etc/bashrc`**,
 which sets a fallback `PS1`, puts a window title in `PROMPT_COMMAND`, and runs
-`/etc/profile.d/*.sh` itself for non-login shells. On Fedora 44 the pieces that end up in
-your prompt are:
+`/etc/profile.d/*.sh` itself for non-login shells. On Fedora 45 the pieces that end up in
+your prompt are below. RHEL 9 and 10 have only the window title, and RHEL 10 also
+systemd's prefix and suffix.
 
 | Piece | Comes from | What it does |
 |---|---|---|
@@ -80,10 +81,12 @@ your prompt are:
 
 Two things worth noticing in that systemd hook:
 
-- **It reads `$?`**, the last command's exit status. So any hook that runs before it in
-  `PROMPT_COMMAND` must leave `$?` alone, or your terminal is told every command
-  succeeded. `ps1.bash` runs first, and keeps `$?` for exactly this reason.
-- **It costs about 1 ms per Enter**, because it runs a `$( … )` every time, and a
+- **It reads `$?`**, the last command's exit status. bash hands every entry of a
+  `PROMPT_COMMAND` array that status, so a hook in an earlier entry cannot spoil it.
+  Within one entry it can: each command there sees the status of the one before it.
+  `ps1.bash` puts itself at the front of the first entry, and hands `$?` back for that
+  reason.
+- **It costs about 1.5 ms per Enter**, because it runs a `$( … )` every time, and a
   subshell is a process. That is most of what Fedora's stock prompt costs.
 
 ## 4. Git's own prompt
@@ -97,9 +100,9 @@ git ships a prompt helper, `git-prompt.sh`, which defines `__git_ps1`:
 
 Its options are the `GIT_PS1_*` variables documented at the top of the file, such as
 `GIT_PS1_SHOWDIRTYSTATE` and `GIT_PS1_SHOWUNTRACKEDFILES`. Each option it turns on is
-another `git` process per prompt. In this repo, on the laptop the README's numbers come
-from, it took 4.4 ms showing only the branch and 17.8 ms with dirty state, untracked files
-and upstream turned on.
+another `git` process per prompt. In this repo, on the machine the README's numbers come
+from, it added 8.6 ms per Enter showing only the branch, and 33.5 ms with dirty state,
+untracked files and upstream turned on. `ps1.bash` adds 7.8 ms.
 
 Its operation words (`|MERGING`, `|REBASE 2/5`, …) are the ones `ps1.bash` copies, so the
 two read the same.
@@ -120,7 +123,7 @@ two read the same.
 Where its time goes, and why, is in the README's **How it stays fast**. `time-prompt.sh`
 measures it in whatever directory you run it from. The short version:
 
-- Starting any `git` costs about 1.6 ms before it does any work.
+- Starting any `git` costs about 2.5 ms there before it does any work.
 - Looking for edits inside submodules would cost one more `git` for each, so it doesn't.
 - After tools touch files without changing them, `git status` re-reads their contents
   until a git command saves a refreshed index. Running `git status` once does that.
@@ -139,8 +142,8 @@ dpkg -S /etc/bash.bashrc                         # Debian/Ubuntu
 # Watch bash start, line by line: every file it reads, in order
 bash -x -i -c exit 2>&1 | less
 
-# Where a prompt function was defined
-shopt -s extdebug; declare -F __git_ps1; shopt -u extdebug
+# Where a prompt function was defined (empty if it isn't loaded)
+shopt -s extdebug; declare -F __prompt_render; shopt -u extdebug
 ```
 
 `bash -x -i -c exit` is the most instructive of these. It starts an interactive shell,

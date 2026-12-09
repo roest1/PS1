@@ -2,7 +2,7 @@
 # cannot share shell functions, so they share this file instead.
 
 # strip
-# Removes colours, cursor moves, readline's zero-width markers and the
+# Removes colors, cursor moves, readline's zero-width markers and the
 # end-of-line mark that precedes the right side from what it is piped.
 strip() { sed 's/\x1b\[7m%\x1b\[27m *\r\x1b\[K//g; s/\x1b\[[0-9;]*[mG]//g; s/[\x01\x02\r]//g'; }
 
@@ -23,7 +23,7 @@ settle() {
 # render [setup]
 # Draws one prompt the way bash would, in a clean shell: sources ps1.bash,
 # runs <setup> (stubs, settings), then __prompt_render. Prints the right
-# side, a newline, and LEFT=<the git part of PS1>, with colours and
+# side, a newline, and LEFT=<the git part of PS1>, with colors and
 # readline's zero-width markers stripped. COLUMNS defaults to 200.
 render() {
   COLUMNS="${COLUMNS:-200}" bash --norc --noprofile -c "

@@ -128,29 +128,29 @@ The comments in [`ps1.bash`](ps1.bash) explain each choice. For how bash builds 
 place, and which of your system's files set what, see
 [How your prompt is built](docs/how-your-prompt-is-built.md).
 
-**What it costs.** `git status` dominates. Measured on a ThinkPad T16 Gen 4 (Ryzen AI 7
-PRO 350, Fedora 44), in one sitting; expect ±10% between runs, and different numbers on
-your machine:
+**What it costs.** `git status` dominates. Measured on an Intel i7-14700KF desktop
+(Fedora 45, the default balanced power profile), the median of three runs in one sitting;
+expect different numbers on your machine:
 
 | Where | Per Enter | Of which `git status` |
 |---|---|---|
 | outside any repo | 0.1 ms | — (not run) |
-| this repo | 4.3 ms | 3.0 ms (69%) |
+| this repo | 7.3 ms | 5.6 ms (76%) |
 
-The rest, about 1.3 ms, is bash reading the caches and building the line. It grows by
+The rest, about 1.7 ms, is bash reading the caches and building the line. It grows by
 roughly 0.01 ms for each changed file. `git status` grows with tracked files and untracked
 directories. It skips edits inside submodules, which would cost one more `git` for each.
 
 **Against the alternatives**, the whole prompt per Enter in this repo. Every row includes
-Fedora's stock setup, because it stays when you install a prompt. Most of its 1.2 ms is
+Fedora's stock setup, because it stays when you install a prompt. Most of its 2.2 ms is
 systemd's terminal hook (see [How your prompt is built](docs/how-your-prompt-is-built.md)).
 
 | Prompt | Per Enter |
 |---|---|
-| Fedora's stock prompt, no git information | 1.2 ms |
-| **+ ps1.bash**: branch, dirty state, ahead/behind, conflicts, GitHub | **5.8 ms** |
-| + git's own `__git_ps1`, branch only | 6.6 ms |
-| + `__git_ps1` with dirty, untracked and upstream | 22.6 ms |
+| Fedora's stock prompt, no git information | 2.2 ms |
+| **+ ps1.bash**: branch, dirty state, ahead/behind, conflicts, GitHub | **10.0 ms** |
+| + git's own `__git_ps1`, branch only | 10.8 ms |
+| + `__git_ps1` with dirty, untracked and upstream | 35.7 ms |
 
 To measure your own, from the directory you care about:
 
