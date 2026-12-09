@@ -37,7 +37,7 @@
 #   * PS1 reads VARIABLES (__PS1_GIT, __PS1_CONDA) that PROMPT_COMMAND
 #     sets. A `$(...)` in PS1 forks on every single Enter.
 #   * The right side's visible width is accumulated as the string is
-#     built, so nothing shells out to strip colour or to count
+#     built, so nothing shells out to strip color or to count
 #     double-width emoji afterwards.
 #   * The GitHub cache is read with the `read` builtin and timestamped
 #     from $EPOCHSECONDS, so displaying it costs no processes at all.
@@ -53,7 +53,7 @@ export CONDA_CHANGEPS1=false
 # The public interface of this file. Set any of these BEFORE sourcing it;
 # they are read once, here, so changing one later needs a re-source.
 #
-#   PS1_COLOR_<NAME>   a 256-colour number (0-255) or a hex colour (#rrggbb)
+#   PS1_COLOR_<NAME>   a 256-color number (0-255) or a hex color (#rrggbb)
 #   PS1_ICON_<NAME>    any string; empty hides that marker
 #   PS1_ICON_<NAME>_W  the columns it occupies, when the guess below is wrong
 #
@@ -63,7 +63,7 @@ export CONDA_CHANGEPS1=false
 # variable is an error on every Enter, so anything that may be unset is
 # read as ${name-}.
 #
-# Colours become real ESC bytes rather than the string "\033": building the
+# Colors become real ESC bytes rather than the string "\033": building the
 # prompt from actual control characters means `printf '%s'` is enough,
 # where `printf '%b'` would also expand any backslash in the data printed.
 #
@@ -112,7 +112,7 @@ __ps1_color __C_CONDA     CONDA     141
 __ps1_color __C_BRANCH    BRANCH    215
 __ps1_color __C_STAGED    STAGED    150
 __ps1_color __C_UNSTAGED  UNSTAGED  203
-# The quietest of the three dirty-state colours: untracked is the least
+# The quietest of the three dirty-state colors: untracked is the least
 # urgent of them.
 __ps1_color __C_UNTRACKED UNTRACKED 180
 __ps1_color __C_GH        CI        250
@@ -143,7 +143,7 @@ unset -f __ps1_color __ps1_icon
 # between these occupy no columns". They cannot be spelled \[ and \] in
 # __PS1_GIT / __PS1_CONDA, because bash decodes backslash escapes in PS1
 # *before* it expands the variables — a \[ arriving through a variable
-# stays literal, readline counts the colour bytes as visible, and long
+# stays literal, readline counts the color bytes as visible, and long
 # command lines and Ctrl-R recall wrap in the wrong place.
 __NP_ON=$'\001'
 __NP_OFF=$'\002'
@@ -1177,7 +1177,7 @@ __prompt_draw() {
   local r_unmerged="" r_staged="" r_unstaged="" r_untracked="" r_sync="" r_conflict="" r_gh=""
   local w_unmerged=0 w_staged=0 w_unstaged=0 w_untracked=0 w_sync=0 w_conflict=0 w_gh=0
 
-  # First on the line and in the conflict colour: these are the files
+  # First on the line and in the conflict color: these are the files
   # standing between you and finishing the merge or rebase in progress.
   if (( unmerged )); then
     text="${unmerged} unmerged"
@@ -1356,9 +1356,9 @@ __prompt_draw() {
 
   # Assembled here rather than where the branch was parsed, because
   # neither the decorations nor the fitting are known until now. The
-  # emoji are deliberately OUTSIDE the \001..\002 colour markers: they
+  # emoji are deliberately OUTSIDE the \001..\002 color markers: they
   # are visible characters and readline has to count them, where the
-  # colour bytes are invisible and it must not.
+  # color bytes are invisible and it must not.
   if [[ -n "$r_branch" ]]; then
     local op=""
     [[ -n "$__git_op" ]] && op="${__NP_ON}${__C_WARN}${__NP_OFF}|${__git_op}${__NP_ON}${__C_OFF}${__NP_OFF}"
@@ -1387,8 +1387,8 @@ __prompt_draw() {
 # bash does not re-expand the result of a parameter expansion, so a branch
 # called `$(rm -rf ~)` renders as those literal characters.
 #
-# The colours come in through variables too, inside \[ \]: bash decodes the
-# \[ \] escapes first and expands variables after, so the colour bytes land
+# The colors come in through variables too, inside \[ \]: bash decodes the
+# \[ \] escapes first and expands variables after, so the color bytes land
 # between the zero-width markers where readline expects them.
 PS1='${__PS1_CONDA}\[${__C_HOST}\]\u@\h\[${__C_OFF}\] \[${__C_PATH}\]\w\[${__C_OFF}\]${__PS1_GIT}\n\$ '
 

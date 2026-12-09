@@ -499,7 +499,7 @@ jobs:
           echo "ok"
 
       # Sweeps the width across every value where something has to give,
-      # and checks behaviour rather than arithmetic: line one never overlaps
+      # and checks behavior rather than arithmetic: line one never overlaps
       # itself, the globe never outlives `N conflicting`, and somewhere the
       # warning is kept with the globe gone. Producers are stubbed with
       # ASCII markers; the fitting is real. Three times: the stock PS1, a PS1
