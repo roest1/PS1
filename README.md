@@ -38,6 +38,7 @@ $
 | `1 unmerged` | files that operation left conflicted |
 | `[11/11 ✅ 22h]` | GitHub Actions for this commit, last run 22h ago |
 | `(base)` | active conda env |
+| a reverse-video `%` ending a line | that command's output had no final newline; the prompt starts below it rather than over it, as in zsh |
 
 When the window is too narrow, the right side drops segments in priority order rather
 than overwrite the left.
