@@ -1048,9 +1048,10 @@ __display_width() {
 # the last command left the cursor mid-line (see the end of __prompt_draw).
 
 # The PROMPT_COMMAND entry. It runs FIRST (see the bottom of this file),
-# so every hook after it reads $? from this function. It hands your last
-# command's status back on the way out: anything else is a lie to a hook
-# that shows or acts on exit codes.
+# so a hook after it in the same entry reads $? from this function. It
+# hands your last command's status back on the way out: anything else is
+# a lie to a hook that shows or acts on exit codes. (A hook in another
+# entry of a PROMPT_COMMAND array gets the status from bash itself.)
 #
 # Everything a directory with no repo needs is done here, and __prompt_draw
 # is entered only inside one. bash copies a function's whole body each time
@@ -1395,8 +1396,10 @@ PS1='${__PS1_CONDA}\[${__C_HOST}\]\u@\h\[${__C_OFF}\] \[${__C_PATH}\]\w\[${__C_O
 # Prepend, do not assign. Other tools hook PROMPT_COMMAND too -- `zoxide
 # init bash` adds __zoxide_hook, the only thing that teaches `z` where you
 # have been -- and a plain `PROMPT_COMMAND=` would throw theirs away with no
-# error, in whichever order the two were sourced. The guard (zoxide's own
-# pattern) keeps re-sourcing this file into a live shell idempotent.
+# error, in whichever order the two were sourced. Where PROMPT_COMMAND is
+# an array, as Fedora's systemd makes it, this joins the front of its first
+# entry and leaves the others alone. The guard (zoxide's own pattern) keeps
+# re-sourcing this file into a live shell idempotent.
 case ";${PROMPT_COMMAND-};" in
   *";__prompt_render;"*) : ;;
   *) PROMPT_COMMAND="__prompt_render${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
