@@ -66,7 +66,7 @@ mkdir "$t/outside"
 # with lifetimes long enough that nothing expires while it is being timed.
 warm() {
   ( cd "$t/repo"; XDG_RUNTIME_DIR="$2" COLUMNS=200 bash --norc --noprofile -c '
-      source "$1" || exit 1; source "$2"; __GH_TTL=86400 __GH_REPO_TTL=86400 __CACHE_MISS_TTL=86400
+      source "$1" || exit 1; source "$2"; __GH_TTL=86400 __GH_REPO_TTL=86400 __GH_PR_TTL=86400 __CACHE_MISS_TTL=86400
       for _ in 1 2 3; do __prompt_render >/dev/null; settle; done' _ "$1" "$lib" )
 }
 

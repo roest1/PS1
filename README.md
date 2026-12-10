@@ -31,6 +31,7 @@ right now:
 |---|---|
 | 🌍 / 🔒 | public / private repo |
 | 🛡️ | branch has protection rules |
+| `#217` | the branch's open pull request, as a link (Ctrl+click), colored by review state: yellow pending, green approved, red changes requested, grey draft |
 | 🔼1&nbsp;🔽1 | commits to push / to pull; both at once means diverged |
 | `1 conflicting` | that pull would conflict, in 1 file |
 | `main\|REBASE 1/1` | a merge, rebase, cherry-pick, revert, bisect or `git am` in progress, in git's own words |
@@ -68,6 +69,10 @@ PS1_ICON_AHEAD='↑' PS1_ICON_AHEAD_W=1
 | `PS1_COLOR_CONFLICT` | 203, bold | `N conflicting`, `N unmerged` |
 | `PS1_COLOR_WARN` | 214 | `[no origin]`, `\|MERGING` and the other operation words |
 | `PS1_COLOR_CI` | 250 | the `[3/4 ❌ 25m]` block |
+| `PS1_COLOR_PR_PENDING` | `#ffc107` | `#217` awaiting review (Claude Code's own PR badge yellow) |
+| `PS1_COLOR_PR_APPROVED` | 150 | `#217` approved |
+| `PS1_COLOR_PR_CHANGES` | 203 | `#217` with changes requested |
+| `PS1_COLOR_PR_DRAFT` | 242 | `#217` as a draft |
 
 | Icon | Default | Means |
 |---|---|---|
@@ -75,6 +80,7 @@ PS1_ICON_AHEAD='↑' PS1_ICON_AHEAD_W=1
 | `PS1_ICON_PROTECTED` | 🛡️ | branch has protection rules |
 | `PS1_ICON_AHEAD` / `PS1_ICON_BEHIND` | 🔼 / 🔽 | commits to push / to pull |
 | `PS1_ICON_CI_PASS` / `_FAIL` / `_RUN` | ✅ / ❌ / ⏳ | GitHub Actions state |
+| `PS1_ICON_PR` | `#` | before the pull request's number; empty hides the number |
 
 **Widths.** The right side is aligned by counting columns, and bash cannot ask the terminal
 how wide a glyph is. Plain ASCII counts its own length; anything else is assumed to be one
@@ -103,7 +109,8 @@ from one palette shared with the terminal and editor.
 |---|---|---|
 | bash 5, `git` | everything | — |
 | `gh`, **logged in** (`gh auth login`) | 🌍 / 🔒 / 🛡️ | those parts are simply not drawn |
-| the same, plus `jq` | the `[3/4 ❌ 25m]` block | it is simply not drawn |
+| the same, plus `jq` | the `[3/4 ❌ 25m]` block and `#217` | they are simply not drawn |
+| a terminal that opens OSC 8 links (WezTerm, Kitty, iTerm2, GNOME Terminal) | clicking `#217` | the number shows, unlinked |
 | a color emoji font in the terminal | the emoji | boxes instead of emoji |
 
 `gh` answers nothing without a login, even for a public repo, so on a fresh machine the
