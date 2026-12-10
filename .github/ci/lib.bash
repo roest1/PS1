@@ -2,9 +2,10 @@
 # cannot share shell functions, so they share this file instead.
 
 # strip
-# Removes colors, cursor moves, readline's zero-width markers and the
-# end-of-line mark that precedes the right side from what it is piped.
-strip() { sed 's/\x1b\[7m%\x1b\[27m *\r\x1b\[K//g; s/\x1b\[[0-9;]*[mG]//g; s/[\x01\x02\r]//g'; }
+# Removes colors, cursor moves, links (OSC 8), readline's zero-width
+# markers and the end-of-line mark that precedes the right side from what
+# it is piped.
+strip() { sed 's/\x1b\[7m%\x1b\[27m *\r\x1b\[K//g; s/\x1b\[[0-9;]*[mG]//g; s/\x1b\]8;;[^\x1b]*\x1b\\//g; s/[\x01\x02\r]//g'; }
 
 # settle
 # Waits until no background refresh is running under $XDG_RUNTIME_DIR, and

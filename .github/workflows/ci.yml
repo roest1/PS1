@@ -296,6 +296,13 @@ jobs:
           echo "$*" >> "$GHLOG"
           case "$*" in
             auth*) exit 1 ;;
+            # main has two: a fork's, from ITS main, listed first, and ours.
+            "pr list --repo github.com/me/app --head main "*) echo '[
+                {"number":8,"url":"https://github.com/me/app/pull/8","isDraft":false,"reviewDecision":"","headRepositoryOwner":{"login":"forker"}},
+                {"number":7,"url":"https://github.com/me/app/pull/7","isDraft":false,"reviewDecision":"","headRepositoryOwner":{"login":"me"}}]' ;;
+            "pr list --repo github.com/me/app --head limited "*) echo '[
+                {"number":9,"url":"https://github.com/me/app/pull/9","isDraft":true,"reviewDecision":"","headRepositoryOwner":{"login":"me"}}]' ;;
+            "pr list "*) echo '[]' ;;
             *"/commits/$NO_RUNS_SHA/"*) echo '{"total_count":0,"check_runs":[]}' ;;
             *"/commits/"*) echo '{"check_runs":[
                 {"status":"completed","conclusion":"success","completed_at":"2026-01-01T00:00:00Z"},
@@ -327,8 +334,15 @@ jobs:
 
           out=$(prompt); echo "$out"
           want '[1/2 ❌'           # timed_out is a failure, not a pass
-          want 'LEFT= 🌍 main 🛡️'
+          want 'LEFT= 🌍 main 🛡️ #7'
+          if grep -q '#8' <<<"$out"; then echo "showed a fork's pull request"; exit 1; fi
           if grep -q parent "$GHLOG"; then echo "asked about the fork's parent"; cat "$GHLOG"; exit 1; fi
+          # The number is a link to the pull request, and only the number is
+          # counted: the link's bytes sit inside readline's zero-width markers.
+          raw=$(COLUMNS=200 bash --norc --noprofile -c "source '$GITHUB_WORKSPACE/ps1.bash'
+            __prompt_render >/dev/null; printf '%s' \"\$__PS1_GIT\"")
+          grep -qF $'\001\033[38;2;255;193;7m\033]8;;https://github.com/me/app/pull/7\033\\\002#7\001\033]8;;\033\\' <<<"$raw" \
+            || { echo "the pull request is not a pending-colored link:"; printf '%q\n' "$raw"; exit 1; }
 
           git checkout -q 'fix#1'
           out=$(prompt)
@@ -340,6 +354,7 @@ jobs:
           git checkout -q limited
           out=$(prompt)
           grep -qF 'branches/limited -q .protected' "$GHLOG" || { echo "never asked about the branch"; cat "$GHLOG"; exit 1; }
+          want 'limited #9'        # the pull request does not wait on the shield
           if grep -qF 'rules/branches/limited' "$GHLOG"; then echo "fell back on a rate limit"; cat "$GHLOG"; exit 1; fi
           git checkout -q main
 
@@ -500,7 +515,8 @@ jobs:
 
       # Sweeps the width across every value where something has to give,
       # and checks behavior rather than arithmetic: line one never overlaps
-      # itself, the globe never outlives `N conflicting`, and somewhere the
+      # itself, the globe never outlives `N conflicting` or the pull
+      # request's number, and somewhere the
       # warning is kept with the globe gone. Producers are stubbed with
       # ASCII markers; the fitting is real. Three times: the stock PS1, a PS1
       # overridden after sourcing, and a path whose characters are two
@@ -519,7 +535,8 @@ jobs:
           git -C b commit -q --allow-empty -m b; git -C b fetch -q
           cp -a b 日本語          # the same diverged repo, under a wide name
           export PS1_ICON_AHEAD='^' PS1_ICON_BEHIND='v'
-          stubs="__repo_meta_segment() { __repo_pre='G '; __repo_pre_w=2; __repo_post=''; __repo_post_w=0; }
+          stubs="__repo_meta_segment() { __repo_pre='G '; __repo_pre_w=2; __repo_post=''; __repo_post_w=0
+                                         __repo_pr=' #7'; __repo_pr_w=3; }
                  __merge_segment() { __merge_out='1 conflicting  '; __merge_w=15; }
                  __gh_segment() { __gh_out='[ci]'; __gh_w=4; }"
 
@@ -534,6 +551,9 @@ jobs:
               fi
               if [[ "$left" == ' G '* && "$right" != *conflicting* ]]; then
                 echo "cols=$c: the globe outlived the conflict warning: $out"; exit 1
+              fi
+              if [[ "$left" == ' G '* && "$left" != *' #7' ]]; then
+                echo "cols=$c: the globe outlived the pull request: $out"; exit 1
               fi
               if [[ "$right" == *conflicting* && "$left" != ' G '* ]]; then seen=1; fi
             done

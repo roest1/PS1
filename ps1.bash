@@ -4,11 +4,12 @@
 # Source it from ~/.bashrc. Bash 5; git required; gh and jq optional.
 #
 # Prompt layout:
-#   (base) you@host ~/path 🌍 branch 🛡️   2 staged  3 unstaged  1 untracked  🔼2 [5/5 ✅ 1d]
+#   (base) you@host ~/path 🌍 branch 🛡️ #217   2 staged  3 unstaged  1 untracked  🔼2 [5/5 ✅ 1d]
 #   $
 #
 # Left side (PS1): conda env, user@host, path, repo visibility, git
-#                  branch, a merge/rebase in progress, branch protection
+#                  branch, a merge/rebase in progress, branch protection,
+#                  the branch's open pull request
 # Right side (PROMPT_COMMAND): unmerged files, dirty state, sync, GH Actions
 #
 # Mid-operation the branch carries git's own state word, spelled the way
@@ -67,21 +68,19 @@ export CONDA_CHANGEPS1=false
 # prompt from actual control characters means `printf '%s'` is enough,
 # where `printf '%b'` would also expand any backslash in the data printed.
 #
-# A value that is neither form warns once on stderr and keeps the default.
-# 10# because a leading zero would otherwise read as octal and `08` would
-# be an error.
-# leading zero would otherwise read as octal and `08` would be an error.
-__ps1_color() {  # <out var> <NAME> <default 0-255> [bold]
-  local n="PS1_COLOR_$2" v sgr
-  v="${!n:-$3}"
-  if [[ "$v" =~ ^[0-9]{1,3}$ ]] && (( 10#$v < 256 )); then
-    sgr="38;5;$((10#$v))"
-  elif [[ "$v" =~ ^#?([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$ ]]; then
-    sgr="38;2;$((16#${BASH_REMATCH[1]}));$((16#${BASH_REMATCH[2]}));$((16#${BASH_REMATCH[3]}))"
-  else
+# A value that is neither form warns once on stderr and keeps the default,
+# which may itself be either form. 10# because a leading zero would
+# otherwise read as octal and `08` would be an error.
+__ps1_color() {  # <out var> <NAME> <default: 0-255 or #rrggbb> [bold]
+  local n="PS1_COLOR_$2" v sgr=""
+  for v in "${!n:-$3}" "$3"; do
+    if [[ "$v" =~ ^[0-9]{1,3}$ ]] && (( 10#$v < 256 )); then
+      sgr="38;5;$((10#$v))"; break
+    elif [[ "$v" =~ ^#?([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$ ]]; then
+      sgr="38;2;$((16#${BASH_REMATCH[1]}));$((16#${BASH_REMATCH[2]}));$((16#${BASH_REMATCH[3]}))"; break
+    fi
     printf 'ps1: %s=%q is not 0-255 or #rrggbb; using %s\n' "$n" "$v" "$3" >&2
-    sgr="38;5;$3"
-  fi
+  done
   printf -v "$1" '\033[%s%sm' "${4:+1;}" "$sgr"
 }
 
@@ -120,6 +119,12 @@ __ps1_color __C_WARN      WARN      214
 # The unstaged red, but bold: a predicted conflict is the loudest thing on
 # the line.
 __ps1_color __C_CONFLICT  CONFLICT  203 bold
+# A pull request's number, in the color of its review state. Pending is the
+# yellow Claude Code draws its own PR badge and "auto mode on" in.
+__ps1_color __C_PR_PENDING  PR_PENDING  '#ffc107'
+__ps1_color __C_PR_APPROVED PR_APPROVED 150
+__ps1_color __C_PR_CHANGES  PR_CHANGES  203
+__ps1_color __C_PR_DRAFT    PR_DRAFT    242
 __C_OFF=$'\033[0m'
 
 # 🌍 and 🔒 are East Asian Wide; 🛡 is Neutral and needs the U+FE0F
@@ -137,6 +142,8 @@ __ps1_icon __I_BEHIND    __IW_BEHIND    BEHIND    "🔽"
 __ps1_icon __I_CI_PASS   __IW_CI_PASS   CI_PASS   "✅"
 __ps1_icon __I_CI_FAIL   __IW_CI_FAIL   CI_FAIL   "❌"
 __ps1_icon __I_CI_RUN    __IW_CI_RUN    CI_RUN    "⏳"
+# What goes before a pull request's number; empty hides the number.
+__ps1_icon __I_PR        __IW_PR        PR        "#"
 unset -f __ps1_color __ps1_icon
 
 # \001 and \002 are what bash's \[ and \] decode to: "readline, the bytes
@@ -652,11 +659,12 @@ __repo_meta_segment() {
   # Forgetting as well as clearing: switched back on, it reads afresh.
   if [[ "${GH_PROMPT-}" != "1" ]] || (( ! __HAS_GH )); then
     __repo_pre="" __repo_post="" __repo_pre_w=0 __repo_post_w=0 __RM_MEMO=""
+    __repo_pr="" __repo_pr_w=0
     return 0
   fi
 
   # Nothing here depends on the clock, so the whole result is remembered,
-  # and the four outputs are themselves the memory: nothing else writes
+  # and the six outputs are themselves the memory: nothing else writes
   # them, so a hit leaves them exactly as the last call set them.
   local memo="$__GIT_TOPLEVEL"$'\001'"$branch"
   [[ "$memo" == "${__RM_MEMO-}" ]] && (( now <= __RM_EXPIRES )) && return 0
@@ -681,8 +689,106 @@ __repo_meta_segment() {
   esac
   [[ "$prot" == "1" && -n "$__I_PROTECTED" ]] \
     && { __repo_post=" $__I_PROTECTED"; __repo_post_w=$(( __IW_PROTECTED + 1 )); }
-
   __RM_MEMO="$memo" __RM_EXPIRES=$__CACHE_EXPIRES
+
+  # The pull request (below) has an entry of its own, which keeps a minute
+  # rather than five, and is remembered with the rest until the first of
+  # the two expires. Here rather than in a segment of its own because a
+  # function call per Enter, even one that returns at once, measured ~20µs.
+  __repo_pr="" __repo_pr_w=0
+  if [[ -n "$branch" && -n "$__I_PR" ]]; then
+    __cache_get "$__GH_PR_CACHE_DIR" "$__GH_PR_TTL" "$key" "$now" __pr_refresh "$branch"
+    (( __CACHE_EXPIRES < __RM_EXPIRES )) && __RM_EXPIRES=$__CACHE_EXPIRES
+    __pr_render "${__CACHE_FIELDS[0]-}" "${__CACHE_FIELDS[1]-}" "${__CACHE_FIELDS[2]-}"
+  fi
+  return 0
+}
+
+# ─── The branch's pull request ──────────────────────────────────────
+#
+# After the branch and its shield, the open pull request it is the head
+# of, as a link (OSC 8: Ctrl+click opens it in WezTerm, Kitty, iTerm2 and
+# others; a terminal without links shows the plain number):
+#
+#   🌍 topic #217
+#
+# In the color of its review state: pending, approved, changes requested,
+# draft. Fetched like the markers around it, but kept for a minute rather
+# than five, because a pull request is opened right after a push and
+# should not take five minutes to appear.
+#
+# Cache file: number|state|url|expires_epoch
+#
+# Keyed on worktree + branch, like the markers: a pull request belongs to
+# a branch name, not a commit.
+__GH_PR_CACHE_DIR="$__PS1_CACHE_ROOT/gh_pr"
+__GH_PR_TTL=60
+
+# __pr_refresh <branch>
+# A producer for __cache_get: prints the fields, or nothing when there is
+# no open pull request or no answer.
+#
+# Asked of the repo __gh_remote names, the one the markers describe. The
+# head is the branch's own: the name it pushes to (branch.*.merge) on the
+# owner of the remote or URL it tracks. That is what makes a fork's pull
+# request checked out with `gh pr checkout` show, and what keeps a fork's
+# pull request from ITS main off yours.
+__pr_refresh() {
+  local branch="$1" remote url owner head out
+  [[ -n "$branch" ]] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  __gh_remote "$branch" || return 0
+
+  owner="${__gh_repo%%/*}"
+  remote=$(git config "branch.${branch}.remote" 2>/dev/null)
+  case "$remote" in
+    '' | .) ;;
+    *) if [[ "$remote" == *[:/]* ]]; then url="$remote"
+       else url=$(git remote get-url "$remote" 2>/dev/null); fi
+       url="${url%/}"; url="${url%.git}"; url="${url%/*}"; url="${url##*[/:]}"
+       [[ -n "$url" ]] && owner="$url" ;;
+  esac
+  head=$(git config "branch.${branch}.merge" 2>/dev/null)
+  head="${head#refs/heads/}"
+  [[ -n "$head" && "$head" != refs/* ]] || head="$branch"
+
+  out=$(gh pr list --repo "${__gh_host}/${__gh_repo}" --head "$head" --state open --limit 20 \
+          --json number,url,isDraft,reviewDecision,headRepositoryOwner 2>/dev/null) || return 0
+  jq -r --arg o "$owner" '
+    [ .[] | select((.headRepositoryOwner.login // "" | ascii_downcase) == ($o | ascii_downcase)) ][0]
+    | select(. != null)
+    | [ (.number | tostring),
+        ( if .isDraft then "draft"
+          elif .reviewDecision == "APPROVED" then "approved"
+          elif .reviewDecision == "CHANGES_REQUESTED" then "changes_requested"
+          else "pending" end ),
+        .url ] | join("|")' <<< "$out" 2>/dev/null
+}
+
+# __pr_render <number> <state> <url>
+# Sets __repo_pr (rendered after the shield, with its leading space) and
+# __repo_pr_w (its width in columns) from a cache entry's fields. Called
+# by __repo_meta_segment only when its memory misses.
+__pr_render() {
+  local num="$1" state="$2" url="$3" c
+  [[ "$num" =~ ^[0-9]+$ ]] || return 0
+  case "$state" in
+    approved)          c="$__C_PR_APPROVED" ;;
+    changes_requested) c="$__C_PR_CHANGES" ;;
+    draft)             c="$__C_PR_DRAFT" ;;
+    *)                 c="$__C_PR_PENDING" ;;
+  esac
+  # The link's bytes are invisible, so they go inside \001..\002 with the
+  # color; only the number is counted. A URL with a control character or a
+  # space in it is left out rather than written into the terminal. A class,
+  # not a range like [!-~]: in a UTF-8 locale a range follows collation
+  # order and matched nothing.
+  local open="" close=""
+  if [[ "$url" =~ ^https://[[:graph:]]+$ ]]; then
+    open=$'\033]8;;'"$url"$'\033\\' close=$'\033]8;;\033\\'
+  fi
+  __repo_pr=" ${__NP_ON}${c}${open}${__NP_OFF}${__I_PR}${num}${__NP_ON}${close}${__C_OFF}${__NP_OFF}"
+  __repo_pr_w=$(( 1 + __IW_PR + ${#num} ))
   return 0
 }
 
@@ -1237,7 +1343,7 @@ __prompt_draw() {
   # The globe/lock and shield are gated on the same condition: a repo with
   # no remote has no GitHub visibility to report and no rules that could
   # apply to it.
-  local r_vis="" w_vis=0 r_shield="" w_shield=0
+  local r_vis="" w_vis=0 r_shield="" w_shield=0 r_pr="" w_pr=0
   if [[ -z "$upstream" ]] && ! __repo_has_remote; then
     text="[no origin]"
     r_gh="${__C_WARN}${text}${__C_OFF}"
@@ -1250,6 +1356,7 @@ __prompt_draw() {
     __repo_meta_segment "$prot_branch" "$now"
     r_vis="$__repo_pre"     w_vis=$__repo_pre_w
     r_shield="$__repo_post" w_shield=$__repo_post_w
+    r_pr="${__repo_pr-}"    w_pr=${__repo_pr_w:-0}
 
     # Only when diverged. Behind-alone fast-forwards and cannot conflict,
     # so this never starts outside the state the two arrows already show.
@@ -1330,7 +1437,8 @@ __prompt_draw() {
   # Least useful goes first. Dirty-state counts go first — `git status`
   # answers those on demand. Then ahead/behind. Then CI, which is a fact
   # about a commit you already pushed. Then repo visibility, which you
-  # rarely need reminding of. `N conflicting` outlives all of them because
+  # rarely need reminding of. Then the pull request's number, which `gh pr
+  # view` answers too. `N conflicting` outlives all of them because
   # it is the only one warning about damage you are about to do, and `N
   # unmerged` outlives that because it is damage already done. 🛡️ outlives
   # both because committing to a protected branch is a mistake you make
@@ -1342,10 +1450,10 @@ __prompt_draw() {
   # again and does not reuse the loop's running total: if the two ever
   # disagreed, the right side would go undrawn.
   local seg n
-  local total=$(( lw + w_vis + w_branch + w_shield + w_unmerged + w_staged
+  local total=$(( lw + w_vis + w_branch + w_shield + w_pr + w_unmerged + w_staged
                   + w_unstaged + w_untracked + w_sync + w_conflict + w_gh ))
   if (( total >= cols )); then
-    for seg in untracked unstaged staged sync gh vis conflict unmerged shield branch; do
+    for seg in untracked unstaged staged sync gh vis pr conflict unmerged shield branch; do
       n="w_$seg"
       (( total -= ${!n} ))
       printf -v "r_$seg" ''
@@ -1363,7 +1471,7 @@ __prompt_draw() {
   if [[ -n "$r_branch" ]]; then
     local op=""
     [[ -n "$__git_op" ]] && op="${__NP_ON}${__C_WARN}${__NP_OFF}|${__git_op}${__NP_ON}${__C_OFF}${__NP_OFF}"
-    __PS1_GIT=" ${r_vis}${__NP_ON}${__C_BRANCH}${__NP_OFF}${r_branch}${__NP_ON}${__C_OFF}${__NP_OFF}${op}${r_shield}"
+    __PS1_GIT=" ${r_vis}${__NP_ON}${__C_BRANCH}${__NP_OFF}${r_branch}${__NP_ON}${__C_OFF}${__NP_OFF}${op}${r_shield}${r_pr}"
   fi
 
   # The right side ends with \r, so PS1 is drawn from column 0 of this
@@ -1374,7 +1482,7 @@ __prompt_draw() {
   # column, and the \r and the erase that follow wipe it. From anywhere
   # else it wraps onto the next line, which leaves the output, and the %
   # that says it ended without a newline, on the line above.
-  if (( w > 0 && lw + w_vis + w_branch + w_shield + w < cols )); then
+  if (( w > 0 && lw + w_vis + w_branch + w_shield + w_pr + w < cols )); then
     printf '\033[7m%%\033[27m%*s\r\033[K\033[%dG%s\r' $(( cols - 1 )) '' $(( cols - w )) \
       "${r_unmerged}${r_staged}${r_unstaged}${r_untracked}${r_sync}${r_conflict}${r_gh}"
   fi
