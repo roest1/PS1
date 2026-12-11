@@ -42,7 +42,8 @@ right now:
 
 A submodule counts as changed when its commit changes, not for edits inside it. When the
 window is too narrow, the right side drops segments in priority order rather than overwrite
-the left.
+the left. Resize the window at a prompt and the prompt on screen is fitted again to the new
+width, what you have typed included.
 
 ## Colors and icons
 

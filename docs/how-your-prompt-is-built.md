@@ -119,6 +119,10 @@ two read the same.
   contains no `$( … )`, because each one would start a process on every Enter.
 - Anything slow (GitHub, predicting a merge) is answered from a cache that a background
   job refreshes, so Enter never waits on the network.
+- In an interactive shell it also repaints the prompt on screen when the window is
+  resized. For that it sets a `trap … WINCH` (only if there is none), binds the key
+  sequence `\e[0n` in every keymap, and prepends to `PS0` and `PS2` an expansion that
+  prints nothing. `ps1.bash` explains each at `__prompt_winch`.
 
 Where its time goes, and why, is in the README's **How it stays fast**. `time-prompt.sh`
 measures it in whatever directory you run it from. The short version:
