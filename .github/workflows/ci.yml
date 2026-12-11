@@ -223,7 +223,7 @@ jobs:
           echo "$out"
           if grep -qiE 'unbound|error|syntax' <<<"$out"; then echo "an unset variable was read"; exit 1; fi
           # Every segment drew, the background refreshes included.
-          for w in '1 untracked' '🔼1 🔽1' '1 conflicting' '[1/1 ✅' 'LEFT= 🌍 main 🛡️' '[no origin]'; do want "$w"; done
+          for w in '1 untracked' '🔼1 🔽1' '1 conflicting' '[1/1 ✅' 'LEFT= 🌎 main 🛡️' '[no origin]'; do want "$w"; done
           echo "ok"
 
       # The PS1_* variables are the public interface: an override must take
@@ -334,7 +334,7 @@ jobs:
 
           out=$(prompt); echo "$out"
           want '[1/2 ❌'           # timed_out is a failure, not a pass
-          want 'LEFT= 🌍 main 🛡️ #7'
+          want 'LEFT= 🌎 main 🛡️ #7'
           if grep -q '#8' <<<"$out"; then echo "showed a fork's pull request"; exit 1; fi
           if grep -q parent "$GHLOG"; then echo "asked about the fork's parent"; cat "$GHLOG"; exit 1; fi
           # The number is a link to the pull request, and only the number is
@@ -460,8 +460,8 @@ jobs:
             printf 'right=%s\n' \"\$(__prompt_render)\"
           " | strip)
           echo "$out"
-          for line in 'app-first= main' 'app-second= 🌍 main 🛡️' 'app-main= 🌍 main 🛡️' 'lib-main= 🔒 main' \
-                      'app-topic= 🌍 topic' 'app-main-again= 🌍 main 🛡️'; do
+          for line in 'app-first= main' 'app-second= 🌎 main 🛡️' 'app-main= 🌎 main 🛡️' 'lib-main= 🔒 main' \
+                      'app-topic= 🌎 topic' 'app-main-again= 🌎 main 🛡️'; do
             grep -qxF "$line" <<<"$out" || { echo "missing: $line"; exit 1; }
           done
           want '[1/1 ✅'
@@ -510,7 +510,7 @@ jobs:
           echo "$out"
           n=$(grep -c 'visibility' "$GHLOG")
           [ "$n" = 1 ] || { echo "a ${#d}-byte path refreshed $n times in 4 prompts"; exit 1; }
-          want 'LEFT= 🌍 main'
+          want 'LEFT= 🌎 main'
           echo "ok"
 
       # Sweeps the width across every value where something has to give,
