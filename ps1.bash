@@ -4,7 +4,7 @@
 # Source it from ~/.bashrc. Bash 5; git required; gh and jq optional.
 #
 # Prompt layout:
-#   (base) you@host ~/path 🌍 branch 🛡️ #217   2 staged  3 unstaged  1 untracked  🔼2 [5/5 ✅ 1d]
+#   (base) you@host ~/path 🌎 branch 🛡️ #217   2 staged  3 unstaged  1 untracked  🔼2 [5/5 ✅ 1d]
 #   $
 #
 # Left side (PS1): conda env, user@host, path, repo visibility, git
@@ -20,7 +20,7 @@
 # Emoji reference:
 #   ✅  All workflows passed        🔼  Ahead (needs push)
 #   ❌  Workflow(s) failed          🔽  Behind (needs pull)
-#   ⏳  Workflows running           🌍  Public repo
+#   ⏳  Workflows running           🌎  Public repo
 #   🔒  Private or internal repo    🛡️   Branch has protection rules
 #
 # Diverged shows both arrows at once (🔼2 🔽3). `2 conflicting` beside
@@ -127,14 +127,14 @@ __ps1_color __C_PR_CHANGES  PR_CHANGES  203
 __ps1_color __C_PR_DRAFT    PR_DRAFT    242
 __C_OFF=$'\033[0m'
 
-# 🌍 and 🔒 are East Asian Wide; 🛡 is Neutral and needs the U+FE0F
+# 🌎 and 🔒 are East Asian Wide; 🛡 is Neutral and needs the U+FE0F
 # variation selector to render as an emoji at all, so terminals draw it 2
 # columns wide while wcwidth() calls it 1. That mismatch is harmless for
 # the three left-side markers: they sit on the first line of a two-line
 # PS1, and readline measures only the text after the last newline when it
 # places the cursor. Moving any of them below the \n would make the width
 # lie matter — see the __NP_ON comment below for that class of bug.
-__ps1_icon __I_PUBLIC    __IW_PUBLIC    PUBLIC    "🌍"
+__ps1_icon __I_PUBLIC    __IW_PUBLIC    PUBLIC    "🌎"
 __ps1_icon __I_PRIVATE   __IW_PRIVATE   PRIVATE   "🔒"
 __ps1_icon __I_PROTECTED __IW_PROTECTED PROTECTED "🛡️"
 __ps1_icon __I_AHEAD     __IW_AHEAD     AHEAD     "🔼"
@@ -572,7 +572,7 @@ __gh_read() {
 #
 # Wrapped around the branch on the left side of the prompt:
 #
-#   🌍 main 🛡️     public repo, branch has protection rules
+#   🌎 main 🛡️     public repo, branch has protection rules
 #   🔒 main        private repo, no rules on this branch
 #
 # Both answers live on GitHub, so both are fetched exactly the way CI
@@ -710,7 +710,7 @@ __repo_meta_segment() {
 # of, as a link (OSC 8: Ctrl+click opens it in WezTerm, Kitty, iTerm2 and
 # others; a terminal without links shows the plain number):
 #
-#   🌍 topic #217
+#   🌎 topic #217
 #
 # In the color of its review state: pending, approved, changes requested,
 # draft. Fetched like the markers around it, but kept for a minute rather

@@ -6,7 +6,7 @@ manager. It costs one process per prompt.
 ![A fresh Fedora terminal: the stock green prompt, then PS1 installed, a repo cloned, and two edits showing on the right](images/demo.png)
 
 Top three lines: Fedora's stock prompt. Then the install, a clone, and two edits. The
-🌍 and 🛡️ (public repo, protected branch) and the `[5/5 ✅ 19m]` CI status appear one
+🌎 and 🛡️ (public repo, protected branch) and the `[5/5 ✅ 19m]` CI status appear one
 prompt after `cd`, once GitHub has answered.
 
 ## Install
@@ -29,7 +29,7 @@ right now:
 
 | | |
 |---|---|
-| 🌍 / 🔒 | public / private repo |
+| 🌎 / 🔒 | public / private repo |
 | 🛡️ | branch has protection rules |
 | `#217` | the branch's open pull request, as a link (Ctrl+click), colored by review state: yellow pending, green approved, red changes requested, grey draft |
 | 🔼1&nbsp;🔽1 | commits to push / to pull; both at once means diverged |
@@ -76,7 +76,7 @@ PS1_ICON_AHEAD='↑' PS1_ICON_AHEAD_W=1
 
 | Icon | Default | Means |
 |---|---|---|
-| `PS1_ICON_PUBLIC` / `PS1_ICON_PRIVATE` | 🌍 / 🔒 | repo visibility |
+| `PS1_ICON_PUBLIC` / `PS1_ICON_PRIVATE` | 🌎 / 🔒 | repo visibility |
 | `PS1_ICON_PROTECTED` | 🛡️ | branch has protection rules |
 | `PS1_ICON_AHEAD` / `PS1_ICON_BEHIND` | 🔼 / 🔽 | commits to push / to pull |
 | `PS1_ICON_CI_PASS` / `_FAIL` / `_RUN` | ✅ / ❌ / ⏳ | GitHub Actions state |
@@ -108,7 +108,7 @@ from one palette shared with the terminal and editor.
 | Needs | For | Without it |
 |---|---|---|
 | bash 5, `git` | everything | — |
-| `gh`, **logged in** (`gh auth login`) | 🌍 / 🔒 / 🛡️ | those parts are simply not drawn |
+| `gh`, **logged in** (`gh auth login`) | 🌎 / 🔒 / 🛡️ | those parts are simply not drawn |
 | the same, plus `jq` | the `[3/4 ❌ 25m]` block and `#217` | they are simply not drawn |
 | a terminal that opens OSC 8 links (WezTerm, Kitty, iTerm2, GNOME Terminal) | clicking `#217` | the number shows, unlinked |
 | a color emoji font in the terminal | the emoji | boxes instead of emoji |
