@@ -43,7 +43,9 @@ right now:
 A submodule counts as changed when its commit changes, not for edits inside it. When the
 window is too narrow, the right side drops segments in priority order rather than overwrite
 the left. Resize the window at a prompt and the prompt on screen is fitted again to the new
-width, what you have typed included.
+width, what you have typed included. Press Enter and the prompt you leave keeps only its left
+side, as with zsh's `TRANSIENT_RPROMPT`, so old prompts stay on one line when the window
+narrows.
 
 ## Colors and icons
 

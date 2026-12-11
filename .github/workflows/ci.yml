@@ -42,9 +42,10 @@ jobs:
           - { name: rhel 10,   container: "almalinux:10" }
     steps:
       # git-core and no weak dependencies: `git` itself pulls in Perl and a
-      # hundred packages that nothing here runs.
+      # hundred packages that nothing here runs. python3 is for resize.py,
+      # which needs a pseudo-terminal, and bash cannot open one.
       - name: Container prerequisites
-        run: dnf install -y --setopt=install_weak_deps=False git-core jq
+        run: dnf install -y --setopt=install_weak_deps=False git-core jq python3
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Parses
@@ -568,6 +569,12 @@ jobs:
           echo "ok"
 
       # The README's measuring tool runs, inside a repo and outside one.
+      # An interactive bash in a pseudo-terminal, resized, with the
+      # terminal's answers given by hand. It checks the bytes the repaint
+      # writes, not the screen: that, a terminal shows (see the file).
+      - name: Repaints on resize, and erases the right side on Enter
+        run: python3 .github/ci/resize.py ps1.bash
+
       - name: time-prompt.sh runs
         run: |
           set -euo pipefail

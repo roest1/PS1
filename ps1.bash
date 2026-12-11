@@ -1613,6 +1613,23 @@ __prompt_repaint() {
   return 0
 }
 
+# Bound to Enter (see the bottom of this file). The prompt you leave goes
+# into scrollback, where nothing can repaint it, and where a terminal that
+# re-wraps lines breaks a right side that reached the edge across two rows
+# the next time the window narrows. So it erases the right side first, as
+# zsh's TRANSIENT_RPROMPT does: an old prompt keeps the left side, which
+# says where the command ran, and is too short to wrap.
+#
+# Called as __prompt_repaint is, so the cursor is at the start of the
+# input and the top line is the row above. Only where that is sure: a top
+# line on one row, at the width it was drawn at.
+__prompt_accept() {
+  (( __PR_LIVE && __PR_RW && COLUMNS == __PR_SEEN && __PR_TOPW < COLUMNS )) || return 0
+  printf '\033[A\033[%dG\033[K\r\033[B' $(( COLUMNS - __PR_RW ))
+  __PR_RW=0
+  return 0
+}
+
 # PS1: the left side, then a second line to type on.
 #
 # Single-quoted, so ${__PS1_CONDA} and ${__PS1_GIT} are expanded at prompt
@@ -1650,9 +1667,20 @@ __PR_LIVE=0 __PR_SEEN=0
 __PR_OFF='${__PR_LIVE:0:$((__PR_LIVE=0))}'
 [[ "${PS0-}" == *"$__PR_OFF"* ]] || PS0="${__PR_OFF}${PS0-}"
 [[ "${PS2-}" == *"$__PR_OFF"* ]] || PS2="${__PR_OFF}${PS2-> }"
+
+# Enter becomes a macro of two keys no keyboard sends: one runs
+# __prompt_accept, the other is accept-line. Only where Enter is still
+# accept-line, so a binding of yours stays, and so does this one when the
+# file is sourced again. The keys start with C-x, not ESC: in vi-insert
+# mode a macro's ESC can be read as "leave insert mode".
 if [[ $- == *i* ]]; then
   for __pr_km in emacs vi-insert vi-command; do
     bind -m "$__pr_km" -x '"\e[0n": __prompt_repaint'
+    if [[ "$(bind -m "$__pr_km" -q accept-line 2>/dev/null)" == *'"\C-m"'* ]]; then
+      bind -m "$__pr_km" -x '"\C-x\C-^t": __prompt_accept'
+      bind -m "$__pr_km" '"\C-x\C-^a": accept-line'
+      bind -m "$__pr_km" '"\C-m": "\C-x\C-^t\C-x\C-^a"'
+    fi
   done
   unset __pr_km
   [[ -n "$(trap -p WINCH)" ]] || trap __prompt_winch WINCH
