@@ -1180,6 +1180,10 @@ __prompt_render() {
   # Skip the fork entirely in directories with no repo above them — see
   # __in_git_tree for why it is safe to trust a "no" here.
   __in_git_tree && __prompt_draw
+  # Keeps bash-preexec out of the prompt's own key handlers until PS0
+  # (see the bottom of this file). Only while PS0 still clears it: one
+  # that was replaced would leave your preexec hooks off for good.
+  [[ "${PS0-}" == *"$__PR_RUN"* ]] && __bp_inside_preexec=1
   return "$__pr_status"
 }
 
@@ -1527,8 +1531,8 @@ __prompt_draw() {
 # From there the top line is above, on one row, or, in a terminal that
 # re-wraps lines on resize (WezTerm, kitty, Ghostty, tmux), on
 # ceil(width / columns) rows once the window is narrower than it. The
-# repaint goes up that many, draws the line for the new width, and deletes
-# the rows the wrap added, which pulls the cursor's row back up under it.
+# repaint goes up that many, clears to the end of the screen and draws the
+# line for the new width, on as many rows as that takes.
 #
 # It acts only while a prompt waits for input. __PR_LIVE is set when one
 # is drawn and cleared by the expansion of PS0, which bash expands after
@@ -1564,8 +1568,8 @@ __prompt_winch() {
 # wider, readline has drawn over the top line. So the distance up to the
 # top line is its own rows plus that difference, from READLINE_POINT and
 # __PR_SEEN, the width readline last laid the input out at. Zero or less
-# means readline's drawing reached the top line: a row is inserted for it
-# instead.
+# means readline's drawing reached the top line: the line is drawn where
+# the input starts, and the input below it.
 __prompt_repaint() {
   (( __PR_LIVE )) || return 0
   local cols="${COLUMNS:-0}" up left last
@@ -1584,7 +1588,17 @@ __prompt_repaint() {
   # re-wraps; and a cursor at the end of an input that exactly fills its
   # rows counts as on the last of them, where the terminal leaves it, and
   # not on the row below, where readline puts it.
+  #
+  # And an icon spelled with the U+FE0F variation selector, such as 🛡️,
+  # counts as one column, not the two it is drawn in: WezTerm keeps it in
+  # one cell, so a line that has one wraps a column later than it looks.
+  # Where the line ends is set by the right side when there is one, which
+  # is placed by column, and by the left side otherwise.
   local topw=$__PR_TOPW right="$__PR_RIGHT" vnew=$(( __DW / cols ))
+  local top="${left%%$'\n'*}" vs=$'\xef\xb8\x8f' bare
+  (( __PR_RW )) && top="$right"
+  bare="${top//"$vs"/}"
+  (( topw -= (${#top} - ${#bare}) / ${#vs} ))
   if (( __PR_RW )); then
     while [[ "$right" == *' ' ]]; do right="${right% }"; (( --topw )); done
   fi
@@ -1599,17 +1613,15 @@ __prompt_repaint() {
   left="${PS1@P}"
   left="${left%%$'\n'*}"
   left="${left//[$'\001\002']/}"
-  # Up to the top line, or a new row for it here, clear it, draw the right
-  # side and then the left over it, as __prompt_draw does, and back down
-  # to the input's row. Then delete the rows between, if any.
-  if (( up > 0 )); then
-    printf '\033[%dA\r\033[K' "$up"
-  else
-    printf '\r\033[L'
-  fi
+  # Up to the top line, and clear from there to the end of the screen:
+  # the input is drawn again after this returns. Then the right side and
+  # the left over it, as __prompt_draw does, and a new row for the input.
+  # The new top line takes as many rows as it needs: narrower than the
+  # left side, that is more than one, and the terminal wraps it.
+  (( up > 0 )) && printf '\033[%dA' "$up"
+  printf '\r\033[J'
   (( __PR_RW )) && printf '\033[%dG%s' $(( cols - __PR_RW )) "$__PR_RIGHT"
-  printf '\r%s\r\033[B' "$left"
-  (( up > 1 )) && printf '\033[%dM' $(( up - 1 ))
+  printf '\r%s\r\n' "$left"
   return 0
 }
 
@@ -1661,11 +1673,24 @@ esac
 # after sourcing this file drops it, and a resize while a builtin such as
 # `read` waits then sends that builtin the terminal's answer as input.
 #
+# PS0 also clears __bp_inside_preexec, which __prompt_render sets. It is
+# bash-preexec's (WezTerm's shell integration ships it, and so do iTerm2's
+# and atuin's): its DEBUG trap runs your preexec hooks before the first
+# command after a prompt, and bash runs that trap before a `bind -x` key
+# and a trap's action too. So Enter (__prompt_accept) and a resize would
+# run them early, with the previous command's text, and leave none for
+# the command itself. While the variable is set, bash-preexec's trap
+# returns at once; PS0 clears it after you press Enter and before the
+# command runs, where bash-preexec looks for it. Not PS2: Enter on a
+# continuation line comes through __prompt_accept as well. Without
+# bash-preexec, nothing reads it.
+#
 # The trap goes in only where WINCH has none, so one of yours stays. The
 # answer is bound in every keymap, so vi mode repaints too.
 __PR_LIVE=0 __PR_SEEN=0
 __PR_OFF='${__PR_LIVE:0:$((__PR_LIVE=0))}'
-[[ "${PS0-}" == *"$__PR_OFF"* ]] || PS0="${__PR_OFF}${PS0-}"
+__PR_RUN='${__PR_LIVE:0:$((__PR_LIVE=0, __bp_inside_preexec=0))}'
+[[ "${PS0-}" == *"$__PR_RUN"* ]] || PS0="${__PR_RUN}${PS0-}"
 [[ "${PS2-}" == *"$__PR_OFF"* ]] || PS2="${__PR_OFF}${PS2-> }"
 
 # Enter becomes a macro of two keys no keyboard sends: one runs

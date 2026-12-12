@@ -29,6 +29,9 @@ env = {"PATH": os.environ["PATH"], "TERM": "xterm", "LANG": "C.UTF-8", "HOME": t
 rc = os.path.join(tmp, "rc")
 with open(rc, "w") as f:
     f.write(f"source '{ps1}'\nPS1='user@host \\w${{__PS1_GIT}}\\n\\$ '\ncd '{repo}'\n")
+    # A stand-in for bash-preexec's DEBUG trap, with its guard: it marks
+    # each command it would run your preexec hooks for.
+    f.write("trap '(( ${__bp_inside_preexec:-0} > 0 )) || printf \"<pre:%s>\" \"$BASH_COMMAND\"' DEBUG\n")
 
 pid, fd = pty.fork()
 if pid == 0:
@@ -96,28 +99,45 @@ check("draws a prompt", expect(PROMPT, 20) is not None, buf)  # a cold start can
 quiet()
 
 # A resize at the prompt asks the terminal for a status report; its answer
-# makes readline run the repaint. Narrower, the top line wrapped onto two
-# rows: up two, fitted to the new width, and the extra row deleted.
+# makes readline run the repaint. It goes up to the top line, clears to the
+# end of the screen and draws the line for the new width. Narrower, the top
+# line wrapped onto two rows: up two.
 os.write(fd, b"echo typed")
 quiet()
 size(90)
 out = expect(rb"\x1b\[5n")
 check("narrower: asks the terminal", out is not None, buf)
 os.write(fd, b"\x1b[0n")
-out = expect(esc(f"\x1b[2A\r\x1b[K\x1b[{90 - RIGHT_W}G") + rb".*1 untracked.*\x1b\[B\x1b\[1M")
+out = expect(esc(f"\x1b[2A\r\x1b[J\x1b[{90 - RIGHT_W}G") + rb".*1 untracked.*\r\n")
 check("narrower: repaints two rows up, at the new width", out is not None, buf)
+check("bash-preexec does not see the resize", out is not None and b"<pre:" not in out, out or buf)
 quiet()
 
-# Wider, on one row: up one, nothing to delete.
+# Wider, on one row: up one.
 size(120)
 check("wider: asks the terminal", expect(rb"\x1b\[5n") is not None, buf)
 os.write(fd, b"\x1b[0n")
 out = quiet()
 check("wider: repaints one row up, at the new width",
-      (f"\x1b[1A\r\x1b[K\x1b[{120 - RIGHT_W}G").encode() in out and b"M" not in out.split(b"untracked")[-1], out)
+      (f"\x1b[1A\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
+
+# Narrower than the left side, "user@host ~/repo" (16 columns): the line
+# drawn at 120 now takes ten rows, and the new one, without the branch or
+# the right side, takes two. The terminal wraps it; nothing is deleted.
+size(13)
+expect(rb"\x1b\[5n"); os.write(fd, b"\x1b[0n")
+out = quiet()
+check("narrower than the left side: up ten, the left side alone",
+      b"\x1b[10A\r\x1b[J" in out and b"user@host ~/repo\r" in out and b"untracked" not in out, out)
+size(120)
+expect(rb"\x1b\[5n"); os.write(fd, b"\x1b[0n")
+out = quiet()
+check("and back: up one, from the left side's 16 columns",
+      (f"\x1b[1A\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
 
 # Input that wraps at the old width and not at the new one: readline drew it
-# a row too high, over the top line. A row is inserted for the top line.
+# a row too high, over the top line. The top line is drawn where the input
+# starts, and the input below it.
 size(90)
 expect(rb"\x1b\[5n"); os.write(fd, b"\x1b[0n"); quiet()
 os.write(fd, b"\x15echo " + b"w" * 95)                  # C-u, then 102 columns with "$ "
@@ -125,13 +145,17 @@ quiet()
 size(120)
 expect(rb"\x1b\[5n"); os.write(fd, b"\x1b[0n")
 out = quiet()
-check("wider, input unwraps: inserts a row for the top line", b"\r\x1b[L" in out, out)
+check("wider, input unwraps: draws the top line where the input starts",
+      (f"\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out and re.search(rb"\x1b\[\d+A", out) is None, out)
 
 # Enter erases the right side of the prompt it leaves, on the row above.
 os.write(fd, b"\x15echo done\r")
 out = expect(rb"done\r\n")
 check("Enter erases the right side first",
       out is not None and (f"\x1b[A\x1b[{120 - RIGHT_W}G\x1b[K\r\x1b[B").encode() in out, out or buf)
+pre = expect(rb"<pre:echo done>", 3)
+check("bash-preexec sees the command, not the prompt's Enter handler",
+      pre is not None and b"<pre:__prompt" not in (out or b"") + pre, (out or b"") + (pre or buf))
 prompt(); quiet()
 
 # Not at a prompt: no question to the terminal, whose answer would be input

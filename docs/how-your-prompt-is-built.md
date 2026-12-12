@@ -124,7 +124,10 @@ two read the same.
   `trap … WINCH` (only if there is none), binds the key sequence `\e[0n` in every keymap,
   makes Enter a macro that runs `__prompt_accept` and then `accept-line` (only where Enter
   is still `accept-line`), and prepends to `PS0` and `PS2` an expansion that prints
-  nothing. `ps1.bash` explains each at `__prompt_winch` and `__prompt_accept`.
+  nothing. While a prompt waits it also sets `__bp_inside_preexec`, so that
+  bash-preexec (in WezTerm's, iTerm2's and atuin's shell integration) runs your preexec
+  hooks for the command and not for these. `ps1.bash` explains each at `__prompt_winch`,
+  `__prompt_accept` and the bottom of the file.
 
 Where its time goes, and why, is in the README's **How it stays fast**. `time-prompt.sh`
 measures it in whatever directory you run it from. The short version:
