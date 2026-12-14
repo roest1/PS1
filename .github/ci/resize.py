@@ -17,10 +17,11 @@ import fcntl, os, pty, re, select, shutil, signal, struct, subprocess, sys, temp
 ps1 = os.path.abspath(sys.argv[1])
 tmp = tempfile.mkdtemp()
 repo = os.path.join(tmp, "repo")
-subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+subprocess.run(["git", "init", "-q", repo], check=True)
+subprocess.run(["git", "-C", repo, "symbolic-ref", "HEAD", "refs/heads/main"], check=True)  # git before 2.28 has no -b
 open(os.path.join(repo, "notes.txt"), "w").close()
-# The end of the prompt: $, or # as root (in a CI container).
-PROMPT = rb"[$#] "
+# The end of the prompt: $, or # as root (in a CI container), in color.
+PROMPT = rb"[$#]\x1b\[0m "
 RIGHT_W = len("1 untracked  [no origin]")
 failed = 0
 
@@ -28,7 +29,10 @@ env = {"PATH": os.environ["PATH"], "TERM": "xterm", "LANG": "C.UTF-8", "HOME": t
        "XDG_RUNTIME_DIR": tmp, "GIT_CONFIG_GLOBAL": "/dev/null"}
 rc = os.path.join(tmp, "rc")
 with open(rc, "w") as f:
-    f.write(f"source '{ps1}'\nPS1='user@host \\w${{__PS1_GIT}}\\n\\$ '\ncd '{repo}'\n")
+    # Colors and an OSC 133 mark, as WezTerm's shell integration adds, in
+    # \\[ \\]: they take no columns.
+    f.write(f"source '{ps1}'\nPS1='\\[\\e[1m\\]user@host\\[\\e[0m\\] \\w${{__PS1_GIT}}\\n"
+            f"\\[\\e[32m\\]\\$\\[\\e[0m\\] \\[\\e]133;B\\a\\]'\ncd '{repo}'\n")
     # A stand-in for bash-preexec's DEBUG trap, with its guard: it marks
     # each command it would run your preexec hooks for.
     f.write("trap '(( ${__bp_inside_preexec:-0} > 0 )) || printf \"<pre:%s>\" \"$BASH_COMMAND\"' DEBUG\n")
@@ -70,8 +74,8 @@ def quiet(seconds=0.4):
     """Everything written in the next <seconds>."""
     global buf
     end = time.time() + seconds
-    while (left := end - time.time()) > 0:
-        r, _, _ = select.select([fd], [], [], left)
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], max(0, end - time.time()))
         if r:
             buf += os.read(fd, 65536)
     out, buf = buf, b""
@@ -84,6 +88,19 @@ def check(name, ok, got=b""):
     if not ok:
         failed += 1
         print("      wrote: " + repr(got)[:600])
+
+
+def answer(row=20):
+    """Answers the status report (DSR 5), then the cursor position the
+    repaint asks for (DSR 6): row <row> of 24, room above for any top line
+    here unless <row> is small. True if both were asked."""
+    if expect(rb"\x1b\[5n") is None:
+        return False
+    os.write(fd, b"\x1b[0n")
+    if expect(rb"\x1b\[6n") is None:
+        return False
+    os.write(fd, b"\x1b[%d;1R" % row)
+    return True
 
 
 def prompt():
@@ -105,9 +122,7 @@ quiet()
 os.write(fd, b"echo typed")
 quiet()
 size(90)
-out = expect(rb"\x1b\[5n")
-check("narrower: asks the terminal", out is not None, buf)
-os.write(fd, b"\x1b[0n")
+check("narrower: asks the terminal, and where the cursor is", answer(), buf)
 out = expect(esc(f"\x1b[2A\r\x1b[J\x1b[{90 - RIGHT_W}G") + rb".*1 untracked.*\r\n")
 check("narrower: repaints two rows up, at the new width", out is not None, buf)
 check("bash-preexec does not see the resize", out is not None and b"<pre:" not in out, out or buf)
@@ -115,8 +130,7 @@ quiet()
 
 # Wider, on one row: up one.
 size(120)
-check("wider: asks the terminal", expect(rb"\x1b\[5n") is not None, buf)
-os.write(fd, b"\x1b[0n")
+check("wider: asks the terminal", answer(), buf)
 out = quiet()
 check("wider: repaints one row up, at the new width",
       (f"\x1b[1A\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
@@ -125,25 +139,40 @@ check("wider: repaints one row up, at the new width",
 # drawn at 120 now takes ten rows, and the new one, without the branch or
 # the right side, takes two. The terminal wraps it; nothing is deleted.
 size(13)
-expect(rb"\x1b\[5n"); os.write(fd, b"\x1b[0n")
+answer()
 out = quiet()
 check("narrower than the left side: up ten, the left side alone",
-      b"\x1b[10A\r\x1b[J" in out and b"user@host ~/repo\r" in out and b"untracked" not in out, out)
+      b"\x1b[10A\r\x1b[J" in out and b"user@host\x1b[0m ~/repo\r" in out and b"untracked" not in out, out)
 size(120)
-expect(rb"\x1b\[5n"); os.write(fd, b"\x1b[0n")
+answer()
 out = quiet()
 check("and back: up one, from the left side's 16 columns",
+      (f"\x1b[1A\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
+
+# Narrower and shorter at once: the top line, drawn at 120, takes four rows
+# at 30, but the cursor is on the second row of the screen, so the rest is
+# above it. The repaint moves only the input, and leaves the top line for
+# the next resize that can reach it, which goes up the whole way.
+size(30)
+answer(2)
+out = quiet()
+check("top line above the screen: leaves it for later",
+      b"\r\x1b[J" in out and b"user@host" not in out and re.search(rb"\x1b\[\d+A", out) is None, out)
+size(120)
+answer()
+out = quiet()
+check("and taller again: repaints it",
       (f"\x1b[1A\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
 
 # Input that wraps at the old width and not at the new one: readline drew it
 # a row too high, over the top line. The top line is drawn where the input
 # starts, and the input below it.
 size(90)
-expect(rb"\x1b\[5n"); os.write(fd, b"\x1b[0n"); quiet()
+answer(); quiet()
 os.write(fd, b"\x15echo " + b"w" * 95)                  # C-u, then 102 columns with "$ "
 quiet()
 size(120)
-expect(rb"\x1b\[5n"); os.write(fd, b"\x1b[0n")
+answer()
 out = quiet()
 check("wider, input unwraps: draws the top line where the input starts",
       (f"\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out and re.search(rb"\x1b\[\d+A", out) is None, out)
