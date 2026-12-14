@@ -1458,16 +1458,22 @@ __prompt_draw() {
   # the one record of what is left. The final check below adds them up
   # again and does not reuse the loop's running total: if the two ever
   # disagreed, the right side would go undrawn.
-  local seg n
-  local total=$(( lw + w_vis + w_branch + w_shield + w_pr + w_unmerged + w_staged
-                  + w_unstaged + w_untracked + w_sync + w_conflict + w_gh ))
-  if (( total >= cols )); then
+  #
+  # A right side keeps __PR_GAP columns clear between it and the left
+  # side: its segments end with spaces, but nothing begins one, so a
+  # segment that only just fits would start in the column after the left
+  # side ends, against it. In WezTerm, which draws 🛡️ over two columns but
+  # keeps it in one cell, it would start under the icon.
+  local seg n wr=$(( w_unmerged + w_staged + w_unstaged + w_untracked + w_sync + w_conflict + w_gh ))
+  local total=$(( lw + w_vis + w_branch + w_shield + w_pr + wr ))
+  if (( total + (wr ? __PR_GAP : 0) >= cols )); then
     for seg in untracked unstaged staged sync gh vis pr conflict unmerged shield branch; do
       n="w_$seg"
       (( total -= ${!n} ))
+      case "$seg" in vis|pr|shield|branch) ;; *) (( wr -= ${!n} )) ;; esac
       printf -v "r_$seg" ''
       printf -v "w_$seg" 0
-      (( total < cols )) && break
+      (( total + (wr ? __PR_GAP : 0) < cols )) && break
     done
   fi
   local w=$(( w_unmerged + w_staged + w_unstaged + w_untracked + w_sync + w_conflict + w_gh ))
@@ -1488,7 +1494,7 @@ __prompt_draw() {
   # below), so a top line that has one is cols - 1 wide.
   local lgit=$(( w_vis + w_branch + w_shield + w_pr ))
   __PR_RIGHT="" __PR_RW=0 __PR_TOPW=$(( lw + lgit ))
-  if (( w > 0 && lw + lgit + w < cols )); then
+  if (( w > 0 && lw + lgit + w + __PR_GAP < cols )); then
     __PR_RIGHT="${r_unmerged}${r_staged}${r_unstaged}${r_untracked}${r_sync}${r_conflict}${r_gh}"
     __PR_RW=$w __PR_TOPW=$(( cols - 1 ))
   fi
@@ -1758,6 +1764,9 @@ esac
 # The trap goes in only where WINCH has none, so one of yours stays. The
 # answer is bound in every keymap, so vi mode repaints too.
 __PR_LIVE=0 __PR_SEEN=0 __PR_HELD=0
+# Columns kept clear between the left side and the right (see the fitting
+# in __prompt_draw).
+__PR_GAP=2
 __PR_OFF='${__PR_LIVE:0:$((__PR_LIVE=0))}'
 __PR_RUN='${__PR_LIVE:0:$((__PR_LIVE=0, __bp_inside_preexec=0))}'
 [[ "${PS0-}" == *"$__PR_RUN"* ]] || PS0="${__PR_RUN}${PS0-}"

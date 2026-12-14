@@ -522,7 +522,7 @@ jobs:
       # ASCII markers; the fitting is real. Three times: the stock PS1, a PS1
       # overridden after sourcing, and a path whose characters are two
       # columns wide — each measured here independently of ps1.bash.
-      - name: Fitting drops segments in order, and never overlaps
+      - name: Fitting drops segments in order, and keeps two columns clear
         env:
           LC_ALL: C.UTF-8   # so that ${#s} counts characters, not bytes
         run: |
@@ -547,8 +547,9 @@ jobs:
             for c in $(seq $(( lc + 6 )) $(( lc + 60 ))); do
               out=$(COLUMNS=$c render "$setup")
               right=${out%%$'\n'*} left=${out##*LEFT=}
-              if [ -n "$right" ] && (( lc + ${#left} + ${#right} >= c )); then
-                echo "cols=$c: the right side overlaps the left: $out"; exit 1
+              # Two columns clear between them (__PR_GAP), not just no overlap.
+              if [ -n "$right" ] && (( lc + ${#left} + ${#right} + 2 >= c )); then
+                echo "cols=$c: the right side is within two columns of the left: $out"; exit 1
               fi
               if [[ "$left" == ' G '* && "$right" != *conflicting* ]]; then
                 echo "cols=$c: the globe outlived the conflict warning: $out"; exit 1
