@@ -1579,28 +1579,45 @@ __prompt_winch() {
 # by the difference: narrower, a stale row of the input is left above it;
 # wider, readline has drawn over the top line. So the distance up to the
 # top line is its own rows plus that difference, from READLINE_POINT and
-# __PR_SEEN, the width readline last laid the input out at. Zero or less
-# means readline's drawing reached the top line: the line is drawn where
-# the input starts, and the input below it.
+# __PR_SEEN, the width readline last laid the input out at. Zero means
+# readline's drawing is where the top line starts. Less means it went
+# higher, into your output, when input that took many rows in a narrow
+# window fits in fewer: from a window one column wide, a row for each
+# character. The top line is that many rows down, and the repaint starts
+# there, so your output above it stays; only the row readline drew over
+# is lost, which bash cleared before the repaint ran.
 __prompt_repaint() {
   (( __PR_LIVE )) || return 0
-  local cols="${COLUMNS:-0}" up left last vis row=0 ans
-  (( cols > 1 && __PR_SEEN > 1 )) || return 0
+  local cols="${COLUMNS:-0}" up left last vis row=0 wide=0 ans
+  (( cols > 0 && __PR_SEEN > 0 )) || return 0
   # The two lines of the prompt, as PS1 draws them, without readline's
   # \001 \002 markers, which are not for the terminal. A PS1 of one line
   # has no line above to repaint.
   left="${PS1@P}"
   [[ "$left" == *$'\n'* ]] || return 0
-  # The cursor's row, counted from 1 (see the top of this section). The
-  # answer, `\e[ROW;COLR`, is read here, so readline never sees it; -n
-  # puts the terminal in the mode that returns it without a newline. What
-  # arrives before it is dropped: the answer to a later resize, which this
-  # repaint covers, or keys typed while the window was being dragged.
-  printf '\033[6n'
+  # The cursor's row, counted from 1 (see the top of this section), and
+  # the window's width: the cursor is asked from the right edge, so its
+  # column is the last one. The answer, `\e[ROW;COLR`, is read here, so
+  # readline never sees it; -n puts the terminal in the mode that returns
+  # it without a newline. What arrives before it is dropped: the answer to
+  # a later resize, which this repaint covers, or keys typed while the
+  # window was being dragged.
+  printf '\033[999C\033[6n'
   if IFS= read -rs -d R -n 64 -t 2 ans && [[ "$ans" == *$'\e['*';'* ]]; then
     ans="${ans##*$'\e['}"
-    ans="${ans%%;*}"
-    [[ -n "$ans" && "$ans" != *[!0-9]* ]] && row=$ans
+    [[ "${ans%%;*}" != *[!0-9]* ]] && row=${ans%%;*}
+    [[ "${ans#*;}" != *[!0-9]* ]] && wide=${ans#*;}
+  fi
+  printf '\r'
+  # A width that is not $COLUMNS: the window changed again since bash read
+  # it, and that resize repaints; or bash has the wrong one: readline takes
+  # a window one column wide to be 80 (it treats a width of 1 as unknown),
+  # and lays the input out for 80 columns. Nothing drawn here could be
+  # right: the top line is left for a later repaint, as below for one
+  # above the screen.
+  if (( wide > 0 && wide != cols )); then
+    __PR_SEEN=$cols __PR_HELD=1
+    return 0
   fi
   # Of its last line, what shows: not what \[ \] mark as taking no room
   # (\001 \002 once expanded), such as colors and the marks a terminal's
@@ -1662,12 +1679,16 @@ __prompt_repaint() {
   left="${PS1@P}"
   left="${left%%$'\n'*}"
   left="${left//[$'\001\002']/}"
-  # Up to the top line, and clear from there to the end of the screen:
+  # Up (or down) to the top line, and clear from there to the end of the screen:
   # the input is drawn again after this returns. Then the right side and
   # the left over it, as __prompt_draw does, and a new row for the input.
   # The new top line takes as many rows as it needs: narrower than the
   # left side, that is more than one, and the terminal wraps it.
-  (( up > 0 )) && printf '\033[%dA' "$up"
+  if (( up > 0 )); then
+    printf '\033[%dA' "$up"
+  elif (( up < 0 )); then
+    printf '\033[%dB' $(( -up ))
+  fi
   printf '\r\033[J'
   (( __PR_RW )) && printf '\033[%dG%s' $(( cols - __PR_RW )) "$__PR_RIGHT"
   printf '\r%s\r\n' "$left"

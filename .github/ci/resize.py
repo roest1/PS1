@@ -42,7 +42,12 @@ if pid == 0:
     os.execve(shutil.which("bash"), ["bash", "--noprofile", "--rcfile", rc, "-i"], env)
 
 
+width = 0
+
+
 def size(cols):
+    global width
+    width = cols
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, cols, 0, 0))
 
 
@@ -90,16 +95,18 @@ def check(name, ok, got=b""):
         print("      wrote: " + repr(got)[:600])
 
 
-def answer(row=20):
+def answer(row=20, cols=None):
     """Answers the status report (DSR 5), then the cursor position the
-    repaint asks for (DSR 6): row <row> of 24, room above for any top line
-    here unless <row> is small. True if both were asked."""
+    repaint asks for (DSR 6), from the right edge: row <row> of 24, room
+    above for any top line here unless <row> is small, and the last column,
+    the window's width unless <cols> says otherwise. True if both were
+    asked."""
     if expect(rb"\x1b\[5n") is None:
         return False
     os.write(fd, b"\x1b[0n")
-    if expect(rb"\x1b\[6n") is None:
+    if expect(rb"\x1b\[999C\x1b\[6n") is None:
         return False
-    os.write(fd, b"\x1b[%d;1R" % row)
+    os.write(fd, b"\x1b[%d;%dR" % (row, width if cols is None else cols))
     return True
 
 
@@ -164,6 +171,22 @@ out = quiet()
 check("and taller again: repaints it",
       (f"\x1b[1A\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
 
+# A window one column wide, which readline takes to be 80: $COLUMNS is not
+# the width the terminal answers with. Nothing is drawn; the next resize
+# repaints.
+os.write(fd, b"\x1b[0n")
+expect(rb"\x1b\[999C\x1b\[6n"); os.write(fd, b"\x1b[20;1R")
+out = quiet()
+check("the shell has the wrong width: draws nothing",
+      b"\x1b[J" not in out and b"user@host" not in out and re.search(rb"\x1b\[\d+[AB]", out) is None, out)
+size(90)
+answer()
+out = quiet()
+check("and the next resize repaints",
+      (f"\x1b[2A\r\x1b[J\x1b[{90 - RIGHT_W}G").encode() in out, out)
+size(120)
+answer(); quiet()
+
 # Input that wraps at the old width and not at the new one: readline drew it
 # a row too high, over the top line. The top line is drawn where the input
 # starts, and the input below it.
@@ -176,6 +199,19 @@ answer()
 out = quiet()
 check("wider, input unwraps: draws the top line where the input starts",
       (f"\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out and re.search(rb"\x1b\[\d+A", out) is None, out)
+
+# Input on four rows at 30 columns, on one at 120: readline draws it three
+# rows up, two above the top line, over your output. The top line is two
+# rows down; the repaint starts there and leaves the output above it.
+size(30)
+answer(); quiet()
+os.write(fd, b"\x15echo " + b"w" * 93)                  # 100 columns with "$ "
+quiet()
+size(120)
+answer()
+out = quiet()
+check("wider, input took more rows than the top line: down to it",
+      (f"\x1b[2B\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
 
 # Enter erases the right side of the prompt it leaves, on the row above.
 os.write(fd, b"\x15echo done\r")
