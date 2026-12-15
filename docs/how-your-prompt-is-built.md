@@ -119,6 +119,16 @@ two read the same.
   contains no `$( … )`, because each one would start a process on every Enter.
 - Anything slow (GitHub, predicting a merge) is answered from a cache that a background
   job refreshes, so Enter never waits on the network.
+- In an interactive shell it also repaints the prompt on screen when the window is
+  resized, and erases its right side when you press Enter. For that it sets a
+  `trap … WINCH` (only if there is none), asks the terminal for a status report and the
+  cursor's position on each resize, binds the key sequence `\e[0n` (the report) in every keymap,
+  makes Enter a macro that runs `__prompt_accept` and then `accept-line` (only where Enter
+  is still `accept-line`), and prepends to `PS0` and `PS2` an expansion that prints
+  nothing. While a prompt waits it also sets `__bp_inside_preexec`, so that
+  bash-preexec (in WezTerm's, iTerm2's and atuin's shell integration) runs your preexec
+  hooks for the command and not for these. `ps1.bash` explains each at `__prompt_winch`,
+  `__prompt_accept` and the bottom of the file.
 
 Where its time goes, and why, is in the README's **How it stays fast**. `time-prompt.sh`
 measures it in whatever directory you run it from. The short version:

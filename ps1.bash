@@ -1172,12 +1172,18 @@ __prompt_render() {
   fi
 
   # Cleared before the git call, not after it: leaving a repo has to drop
-  # the branch, and skipping the draw is the path that does it.
-  __PS1_GIT=""
+  # the branch, and skipping the draw is the path that does it. The same
+  # goes for __PR_LIVE: outside a repo there is nothing to fit again on a
+  # resize (see __prompt_winch).
+  __PS1_GIT="" __PR_LIVE=0 __PR_HELD=0
 
   # Skip the fork entirely in directories with no repo above them — see
   # __in_git_tree for why it is safe to trust a "no" here.
   __in_git_tree && __prompt_draw
+  # Keeps bash-preexec out of the prompt's own key handlers until PS0
+  # (see the bottom of this file). Only while PS0 still clears it: one
+  # that was replaced would leave your preexec hooks off for good.
+  [[ "${PS0-}" == *"$__PR_RUN"* ]] && __bp_inside_preexec=1
   return "$__pr_status"
 }
 
@@ -1232,7 +1238,11 @@ __prompt_draw() {
   # to merge against, and emptiness says there is no upstream at all.
   local upstream=""
 
-  __git_status || return
+  # A repaint (see __prompt_repaint) fits the status this prompt was drawn
+  # from to a new width: no second git.
+  if [[ -z "${__pr_repaint-}" ]]; then
+    __git_status || return
+  fi
 
   __split_lines "$__GIT_STATUS"
   for line in "${__LINES[@]}"; do
@@ -1381,9 +1391,8 @@ __prompt_draw() {
   #
   # $COLUMNS is maintained by bash itself (`shopt -s checkwinsize`, which
   # bash 5 defaults on), which is why this does not shell out to `tput
-  # cols`. It updates on resize, so the NEXT prompt after dragging the
-  # window narrower is already fitted — the one on screen is not redrawn,
-  # because readline only repaints its last line.
+  # cols`. It updates on resize, and __prompt_repaint then fits the prompt
+  # on screen again.
   local cols="${COLUMNS:-80}"
 
   # The left side's own text is never shortened: the path, the machine
@@ -1449,16 +1458,22 @@ __prompt_draw() {
   # the one record of what is left. The final check below adds them up
   # again and does not reuse the loop's running total: if the two ever
   # disagreed, the right side would go undrawn.
-  local seg n
-  local total=$(( lw + w_vis + w_branch + w_shield + w_pr + w_unmerged + w_staged
-                  + w_unstaged + w_untracked + w_sync + w_conflict + w_gh ))
-  if (( total >= cols )); then
+  #
+  # A right side keeps __PR_GAP columns clear between it and the left
+  # side: its segments end with spaces, but nothing begins one, so a
+  # segment that only just fits would start in the column after the left
+  # side ends, against it. In WezTerm, which draws 🛡️ over two columns but
+  # keeps it in one cell, it would start under the icon.
+  local seg n wr=$(( w_unmerged + w_staged + w_unstaged + w_untracked + w_sync + w_conflict + w_gh ))
+  local total=$(( lw + w_vis + w_branch + w_shield + w_pr + wr ))
+  if (( total + (wr ? __PR_GAP : 0) >= cols )); then
     for seg in untracked unstaged staged sync gh vis pr conflict unmerged shield branch; do
       n="w_$seg"
       (( total -= ${!n} ))
+      case "$seg" in vis|pr|shield|branch) ;; *) (( wr -= ${!n} )) ;; esac
       printf -v "r_$seg" ''
       printf -v "w_$seg" 0
-      (( total < cols )) && break
+      (( total + (wr ? __PR_GAP : 0) < cols )) && break
     done
   fi
   local w=$(( w_unmerged + w_staged + w_unstaged + w_untracked + w_sync + w_conflict + w_gh ))
@@ -1468,11 +1483,24 @@ __prompt_draw() {
   # emoji are deliberately OUTSIDE the \001..\002 color markers: they
   # are visible characters and readline has to count them, where the
   # color bytes are invisible and it must not.
+  __PS1_GIT=""
   if [[ -n "$r_branch" ]]; then
     local op=""
     [[ -n "$__git_op" ]] && op="${__NP_ON}${__C_WARN}${__NP_OFF}|${__git_op}${__NP_ON}${__C_OFF}${__NP_OFF}"
     __PS1_GIT=" ${r_vis}${__NP_ON}${__C_BRANCH}${__NP_OFF}${r_branch}${__NP_ON}${__C_OFF}${__NP_OFF}${op}${r_shield}${r_pr}"
   fi
+
+  # The right side ends one column short of the edge (see the printf
+  # below), so a top line that has one is cols - 1 wide.
+  local lgit=$(( w_vis + w_branch + w_shield + w_pr ))
+  __PR_RIGHT="" __PR_RW=0 __PR_TOPW=$(( lw + lgit ))
+  if (( w > 0 && lw + lgit + w + __PR_GAP < cols )); then
+    __PR_RIGHT="${r_unmerged}${r_staged}${r_unstaged}${r_untracked}${r_sync}${r_conflict}${r_gh}"
+    __PR_RW=$w __PR_TOPW=$(( cols - 1 ))
+  fi
+  __PR_LIVE=1 __PR_SEEN=$cols
+  # A repaint draws the line itself (see __prompt_repaint).
+  [[ -n "${__pr_repaint-}" ]] && return 0
 
   # The right side ends with \r, so PS1 is drawn from column 0 of this
   # line, over whatever a command left on it by not ending its output with
@@ -1482,10 +1510,220 @@ __prompt_draw() {
   # column, and the \r and the erase that follow wipe it. From anywhere
   # else it wraps onto the next line, which leaves the output, and the %
   # that says it ended without a newline, on the line above.
-  if (( w > 0 && lw + w_vis + w_branch + w_shield + w_pr + w < cols )); then
-    printf '\033[7m%%\033[27m%*s\r\033[K\033[%dG%s\r' $(( cols - 1 )) '' $(( cols - w )) \
-      "${r_unmerged}${r_staged}${r_unstaged}${r_untracked}${r_sync}${r_conflict}${r_gh}"
+  if (( __PR_RW )); then
+    printf '\033[7m%%\033[27m%*s\r\033[K\033[%dG%s\r' $(( cols - 1 )) '' \
+      $(( cols - __PR_RW )) "$__PR_RIGHT"
   fi
+  return 0
+}
+
+# ─── Resizing ───────────────────────────────────────────────────────
+#
+# readline repaints only the last line of the prompt when the window
+# changes size, so the line above keeps a right side fitted to the old
+# width. These two fit it again and repaint that line.
+#
+# The hard part is finding the line. The cursor is somewhere in what you
+# typed, which may wrap onto several rows, and a trap cannot see it
+# (READLINE_LINE is set only inside `bind -x`). So the WINCH trap does not
+# draw: it asks the terminal for a status report (DSR 5, `\e[5n`), whose
+# answer is always the same four bytes, `\e[0n`. They arrive as input, and
+# readline runs __prompt_repaint on them as on a key bound with `bind -x`.
+# Before it runs such a key, bash clears the rows the input takes and puts
+# the cursor at the start of the first, and after, it draws the prompt's
+# last line and the input again from there. That start is a known place,
+# however long the input.
+#
+# From there the top line is above, on one row, or, in a terminal that
+# re-wraps lines on resize (WezTerm, kitty, Ghostty, tmux), on
+# ceil(width / columns) rows once the window is narrower than it. The
+# repaint goes up that many, clears to the end of the screen and draws the
+# line for the new width, on as many rows as that takes.
+#
+# Unless the top line is above the screen. A terminal keeps the bottom of
+# the screen where it is when the window gets shorter, so the top rows go
+# into scrollback, where nothing can reach them, and come back when it gets
+# taller again. A cursor movement stops at the top of the screen, so the
+# repaint would clear and draw from there, leave the rest of the old line
+# in scrollback, and a window widened again would join the two into one
+# long line. So the repaint first asks where the cursor is (DSR 6,
+# `\e[6n`) and, if the top line is above the screen, only moves the input
+# to where it starts; the next resize that brings the top line back on
+# screen repaints it. In a window shorter than the prompt, then, the top
+# line stays as the terminal re-wrapped it until the window grows.
+#
+# It acts only while a prompt waits for input. __PR_LIVE is set when one
+# is drawn and cleared by the expansion of PS0, which bash expands after
+# reading a command and before running it, and of PS2, the continuation
+# prompt, which puts the top line out of reach.
+#
+# One thing it changes: a resize during a reverse search (Ctrl-R) ends the
+# search and keeps the line found, since the answer starts with ESC, which
+# ends a search.
+
+# The WINCH trap. A trap on WINCH replaces bash's own handler, which kept
+# $COLUMNS current while a builtin such as `read` waits; readline keeps it
+# current at a prompt, but outside one it would go stale and the next
+# prompt would be fitted to the old width. checkwinsize reads the size
+# again after every child process, so outside a prompt a subshell, one
+# fork per resize, stands in for the handler.
+__prompt_winch() {
+  if (( __PR_LIVE )); then
+    printf '\033[5n'
+  else
+    ( : )
+  fi
+}
+
+# Bound to `\e[0n`, the terminal's answer (see above).
+#
+# The cursor is at the start of the row readline last drew the input
+# from, and that is not always where the input starts. readline lays the
+# input out again after a resize as if the terminal had not re-wrapped
+# it, starting as many rows up as the cursor's row in it at the OLD width.
+# Where the cursor's row in it at the new width differs, the start is off
+# by the difference: narrower, a stale row of the input is left above it;
+# wider, readline has drawn over the top line. So the distance up to the
+# top line is its own rows plus that difference, from READLINE_POINT and
+# __PR_SEEN, the width readline last laid the input out at. Zero means
+# readline's drawing is where the top line starts. Less means it went
+# higher, into your output, when input that took many rows in a narrow
+# window fits in fewer: from a window one column wide, a row for each
+# character. The top line is that many rows down, and the repaint starts
+# there, so your output above it stays; only the row readline drew over
+# is lost, which bash cleared before the repaint ran.
+__prompt_repaint() {
+  (( __PR_LIVE )) || return 0
+  local cols="${COLUMNS:-0}" up left last vis row=0 wide=0 ans raw=""
+  (( cols > 0 && __PR_SEEN > 0 )) || return 0
+  # The two lines of the prompt, as PS1 draws them, without readline's
+  # \001 \002 markers, which are not for the terminal. A PS1 of one line
+  # has no line above to repaint.
+  left="${PS1@P}"
+  [[ "$left" == *$'\n'* ]] || return 0
+  # The cursor's row, counted from 1 (see the top of this section), and
+  # the window's width: the cursor is asked from the right edge, so its
+  # column is the last one. The answer, `\e[ROW;COLR`, is read here, so
+  # readline never sees it; -n puts the terminal in the mode that returns
+  # it without a newline, with a generous cap so a fast live drag (e.g.
+  # Wayland 60-144 Hz configure bursts queueing dozens of `\e[0n`s) cannot
+  # stop early and leak `\e[ROW;COLR` into readline. What arrives before
+  # it is dropped: answers to later resizes, which this repaint covers if
+  # `wide == cols`, or keys typed while the window was being dragged.
+  printf '\033[999C\033[6n'
+  if IFS= read -rs -d R -n 4096 -t 2 raw && [[ "$raw" == *$'\e['*';'* ]]; then
+    ans="${raw##*$'\e['}"
+    [[ "${ans%%;*}" != *[!0-9]* ]] && row=${ans%%;*}
+    [[ "${ans#*;}" != *[!0-9]* ]] && wide=${ans#*;}
+  fi
+  printf '\r'
+  # A width that is not $COLUMNS: the window changed again since bash read
+  # it, and that resize repaints; or bash has the wrong one: readline takes
+  # a window one column wide to be 80 (it treats a width of 1 as unknown),
+  # and lays the input out for 80 columns. Nothing drawn here could be
+  # right: the top line is left for a later repaint, as below for one
+  # above the screen. If our read above already swallowed a later resize's
+  # `\e[0n` (and the real width is sane, > 1), ask for one fresh report so
+  # the final width after a rapid drag is not left un-repainted.
+  if (( wide > 0 && wide != cols )); then
+    __PR_SEEN=$cols __PR_HELD=1
+    if (( wide > 1 )) && [[ "$raw" == *$'\e[0n'* ]]; then
+      printf '\033[5n'
+    fi
+    return 0
+  fi
+  # Of its last line, what shows: not what \[ \] mark as taking no room
+  # (\001 \002 once expanded), such as colors and the marks a terminal's
+  # shell integration adds (WezTerm's OSC 133), which would count as
+  # columns and put the top line a row higher than it is.
+  last="${left##*$'\n'}" vis=""
+  while [[ "$last" == *$'\001'*$'\002'* ]]; do
+    vis+="${last%%$'\001'*}"
+    last="${last#*$'\002'}"
+  done
+  __display_width "${vis}${last}${READLINE_LINE:0:READLINE_POINT}"
+  # Where the two can disagree, take the smaller distance: one too few
+  # leaves a stale row, as readline alone does, where one too many draws
+  # over a line of your output. So the top line's width leaves out the
+  # spaces the right side ends with, which a terminal may drop when it
+  # re-wraps; and a cursor at the end of an input that exactly fills its
+  # rows counts as on the last of them, where the terminal leaves it, and
+  # not on the row below, where readline puts it.
+  #
+  # And an icon spelled with the U+FE0F variation selector, such as 🛡️,
+  # counts as one column here even though newer terminals (e.g. WezTerm with
+  # unicode_version = 14) give it two: stock WezTerm (unicode_version = 9)
+  # and older terminals keep it in one cell, so counting it as one stays on
+  # the smaller-distance side and never erases a line of output above.
+  # Where the line ends is set by the right side when there is one, which
+  # is placed by column, and by the left side otherwise.
+  local topw=$__PR_TOPW right="$__PR_RIGHT" vnew=$(( __DW / cols ))
+  local top="${left%%$'\n'*}" vs=$'\xef\xb8\x8f' bare
+  (( __PR_RW )) && top="$right"
+  bare="${top//"$vs"/}"
+  (( topw -= (${#top} - ${#bare}) / ${#vs} ))
+  if (( __PR_RW )); then
+    while [[ "$right" == *' ' ]]; do right="${right% }"; (( --topw )); done
+  fi
+  if (( READLINE_POINT == ${#READLINE_LINE} && __DW > 0 && __DW % cols == 0 )); then
+    (( --vnew ))
+  fi
+  (( up = (topw + cols - 1) / cols + vnew - __DW / __PR_SEEN ))
+  # The top line is above the screen: up to where the input starts (or
+  # down, where readline drew it over the top line), and clear from there,
+  # and the input is drawn again after this returns. The top line is left
+  # as it is and the width readline laid the input out at is noted, so the
+  # next repaint finds both. __PR_HELD keeps Enter (__prompt_accept) off
+  # the line, which is not where it looks.
+  if (( row > 0 && up >= row )); then
+    (( up -= (topw + cols - 1) / cols ))
+    if (( up > 0 )); then
+      printf '\033[%dA' "$up"
+    elif (( up < 0 )); then
+      printf '\033[%dB' $(( -up ))
+    fi
+    printf '\r\033[J'
+    __PR_SEEN=$cols __PR_HELD=1
+    return 0
+  fi
+  # Fitted again, the branch may come or go: the left side is expanded
+  # after.
+  local __pr_repaint=1
+  __PR_HELD=0
+  __prompt_draw
+  left="${PS1@P}"
+  left="${left%%$'\n'*}"
+  left="${left//[$'\001\002']/}"
+  # Up (or down) to the top line, and clear from there to the end of the screen:
+  # the input is drawn again after this returns. Then the right side and
+  # the left over it, as __prompt_draw does, and a new row for the input.
+  # The new top line takes as many rows as it needs: narrower than the
+  # left side, that is more than one, and the terminal wraps it.
+  if (( up > 0 )); then
+    printf '\033[%dA' "$up"
+  elif (( up < 0 )); then
+    printf '\033[%dB' $(( -up ))
+  fi
+  printf '\r\033[J'
+  (( __PR_RW )) && printf '\033[%dG%s' $(( cols - __PR_RW )) "$__PR_RIGHT"
+  printf '\r%s\r\n' "$left"
+  return 0
+}
+
+# Bound to Enter (see the bottom of this file). The prompt you leave goes
+# into scrollback, where nothing can repaint it, and where a terminal that
+# re-wraps lines breaks a right side that reached the edge across two rows
+# the next time the window narrows. So it erases the right side first, as
+# zsh's TRANSIENT_RPROMPT does: an old prompt keeps the left side, which
+# says where the command ran, and is too short to wrap.
+#
+# Called as __prompt_repaint is, so the cursor is at the start of the
+# input and the top line is the row above. Only where that is sure: a top
+# line on one row, at the width it was drawn at, and on the screen.
+__prompt_accept() {
+  (( __PR_LIVE && __PR_RW && !__PR_HELD && COLUMNS == __PR_SEEN && __PR_TOPW < COLUMNS )) || return 0
+  printf '\033[A\033[%dG\033[K\r\033[B' $(( COLUMNS - __PR_RW ))
+  __PR_RW=0
   return 0
 }
 
@@ -1512,3 +1750,51 @@ case ";${PROMPT_COMMAND-};" in
   *";__prompt_render;"*) : ;;
   *) PROMPT_COMMAND="__prompt_render${PROMPT_COMMAND:+;${PROMPT_COMMAND}}" ;;
 esac
+
+# The resize repaint (see __prompt_winch). PS0 and PS2 clear __PR_LIVE
+# as they are expanded, without printing anything and without a fork: the
+# arithmetic assigns 0 and the substring it measures is 0 characters long.
+# Prepended to whatever PS0 and PS2 already are, once. A PS0 you assign
+# after sourcing this file drops it, and a resize while a builtin such as
+# `read` waits then sends that builtin the terminal's answer as input.
+#
+# PS0 also clears __bp_inside_preexec, which __prompt_render sets. It is
+# bash-preexec's (WezTerm's shell integration ships it, and so do iTerm2's
+# and atuin's): its DEBUG trap runs your preexec hooks before the first
+# command after a prompt, and bash runs that trap before a `bind -x` key
+# and a trap's action too. So Enter (__prompt_accept) and a resize would
+# run them early, with the previous command's text, and leave none for
+# the command itself. While the variable is set, bash-preexec's trap
+# returns at once; PS0 clears it after you press Enter and before the
+# command runs, where bash-preexec looks for it. Not PS2: Enter on a
+# continuation line comes through __prompt_accept as well. Without
+# bash-preexec, nothing reads it.
+#
+# The trap goes in only where WINCH has none, so one of yours stays. The
+# answer is bound in every keymap, so vi mode repaints too.
+__PR_LIVE=0 __PR_SEEN=0 __PR_HELD=0
+# Columns kept clear between the left side and the right (see the fitting
+# in __prompt_draw).
+__PR_GAP=2
+__PR_OFF='${__PR_LIVE:0:$((__PR_LIVE=0))}'
+__PR_RUN='${__PR_LIVE:0:$((__PR_LIVE=0, __bp_inside_preexec=0))}'
+[[ "${PS0-}" == *"$__PR_RUN"* ]] || PS0="${__PR_RUN}${PS0-}"
+[[ "${PS2-}" == *"$__PR_OFF"* ]] || PS2="${__PR_OFF}${PS2-> }"
+
+# Enter becomes a macro of two keys no keyboard sends: one runs
+# __prompt_accept, the other is accept-line. Only where Enter is still
+# accept-line, so a binding of yours stays, and so does this one when the
+# file is sourced again. The keys start with C-x, not ESC: in vi-insert
+# mode a macro's ESC can be read as "leave insert mode".
+if [[ $- == *i* ]]; then
+  for __pr_km in emacs vi-insert vi-command; do
+    bind -m "$__pr_km" -x '"\e[0n": __prompt_repaint'
+    if [[ "$(bind -m "$__pr_km" -q accept-line 2>/dev/null)" == *'"\C-m"'* ]]; then
+      bind -m "$__pr_km" -x '"\C-x\C-^t": __prompt_accept'
+      bind -m "$__pr_km" '"\C-x\C-^a": accept-line'
+      bind -m "$__pr_km" '"\C-m": "\C-x\C-^t\C-x\C-^a"'
+    fi
+  done
+  unset __pr_km
+  [[ -n "$(trap -p WINCH)" ]] || trap __prompt_winch WINCH
+fi
