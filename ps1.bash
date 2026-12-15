@@ -1594,7 +1594,7 @@ __prompt_winch() {
 # is lost, which bash cleared before the repaint ran.
 __prompt_repaint() {
   (( __PR_LIVE )) || return 0
-  local cols="${COLUMNS:-0}" up left last vis row=0 wide=0 ans
+  local cols="${COLUMNS:-0}" up left last vis row=0 wide=0 ans raw=""
   (( cols > 0 && __PR_SEEN > 0 )) || return 0
   # The two lines of the prompt, as PS1 draws them, without readline's
   # \001 \002 markers, which are not for the terminal. A PS1 of one line
@@ -1605,12 +1605,14 @@ __prompt_repaint() {
   # the window's width: the cursor is asked from the right edge, so its
   # column is the last one. The answer, `\e[ROW;COLR`, is read here, so
   # readline never sees it; -n puts the terminal in the mode that returns
-  # it without a newline. What arrives before it is dropped: the answer to
-  # a later resize, which this repaint covers, or keys typed while the
-  # window was being dragged.
+  # it without a newline, with a generous cap so a fast live drag (e.g.
+  # Wayland 60-144 Hz configure bursts queueing dozens of `\e[0n`s) cannot
+  # stop early and leak `\e[ROW;COLR` into readline. What arrives before
+  # it is dropped: answers to later resizes, which this repaint covers if
+  # `wide == cols`, or keys typed while the window was being dragged.
   printf '\033[999C\033[6n'
-  if IFS= read -rs -d R -n 64 -t 2 ans && [[ "$ans" == *$'\e['*';'* ]]; then
-    ans="${ans##*$'\e['}"
+  if IFS= read -rs -d R -n 4096 -t 2 raw && [[ "$raw" == *$'\e['*';'* ]]; then
+    ans="${raw##*$'\e['}"
     [[ "${ans%%;*}" != *[!0-9]* ]] && row=${ans%%;*}
     [[ "${ans#*;}" != *[!0-9]* ]] && wide=${ans#*;}
   fi
@@ -1620,9 +1622,14 @@ __prompt_repaint() {
   # a window one column wide to be 80 (it treats a width of 1 as unknown),
   # and lays the input out for 80 columns. Nothing drawn here could be
   # right: the top line is left for a later repaint, as below for one
-  # above the screen.
+  # above the screen. If our read above already swallowed a later resize's
+  # `\e[0n` (and the real width is sane, > 1), ask for one fresh report so
+  # the final width after a rapid drag is not left un-repainted.
   if (( wide > 0 && wide != cols )); then
     __PR_SEEN=$cols __PR_HELD=1
+    if (( wide > 1 )) && [[ "$raw" == *$'\e[0n'* ]]; then
+      printf '\033[5n'
+    fi
     return 0
   fi
   # Of its last line, what shows: not what \[ \] mark as taking no room
@@ -1644,8 +1651,10 @@ __prompt_repaint() {
   # not on the row below, where readline puts it.
   #
   # And an icon spelled with the U+FE0F variation selector, such as 🛡️,
-  # counts as one column, not the two it is drawn in: WezTerm keeps it in
-  # one cell, so a line that has one wraps a column later than it looks.
+  # counts as one column here even though newer terminals (e.g. WezTerm with
+  # unicode_version = 14) give it two: stock WezTerm (unicode_version = 9)
+  # and older terminals keep it in one cell, so counting it as one stays on
+  # the smaller-distance side and never erases a line of output above.
   # Where the line ends is set by the right side when there is one, which
   # is placed by column, and by the left side otherwise.
   local topw=$__PR_TOPW right="$__PR_RIGHT" vnew=$(( __DW / cols ))

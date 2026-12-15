@@ -187,6 +187,35 @@ check("and the next resize repaints",
 size(120)
 answer(); quiet()
 
+# Fast live drag (e.g. Wayland high-refresh resize): many queued \e[0n
+# replies arrive before \e[ROW;COLR (>64 bytes) and must not truncate the
+# read or leak \e[ROW;COLR into readline.
+size(100)
+expect(rb"\x1b\[5n")
+os.write(fd, b"\x1b[0n")
+expect(rb"\x1b\[999C\x1b\[6n")
+os.write(fd, b"\x1b[0n" * 20 + b"\x1b[20;100R")
+out = quiet()
+check("burst of >64 bytes of \\e[0n before DSR 6: repaints cleanly without leaking",
+      (f"\x1b[2A\r\x1b[J\x1b[{100 - RIGHT_W}G").encode() in out and b"20;100R" not in out, out)
+
+# Swallowed resize while in flight: DSR 6 reports a newer width (95 != 100)
+# after eating a queued \e[0n. The handler must re-ask with \e[5n so the
+# final width still repaints once $COLUMNS catches up.
+os.write(fd, b"\x1b[0n")
+expect(rb"\x1b\[999C\x1b\[6n")
+os.write(fd, b"\x1b[0n\x1b[20;95R")
+check("swallowed \\e[0n with newer width: re-asks with \\e[5n",
+      expect(rb"\x1b\[5n") is not None, buf)
+size(95)
+os.write(fd, b"\x1b[0n")
+expect(rb"\x1b\[999C\x1b\[6n"); os.write(fd, b"\x1b[20;95R")
+out = quiet()
+check("swallowed \\e[0n follow-up repaints at the final width",
+      (f"\x1b[2A\r\x1b[J\x1b[{95 - RIGHT_W}G").encode() in out, out)
+size(120)
+answer(); quiet()
+
 # Input that wraps at the old width and not at the new one: readline drew it
 # a row too high, over the top line. The top line is drawn where the input
 # starts, and the input below it.
