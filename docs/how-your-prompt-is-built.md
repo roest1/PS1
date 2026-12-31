@@ -101,8 +101,8 @@ git ships a prompt helper, `git-prompt.sh`, which defines `__git_ps1`:
 Its options are the `GIT_PS1_*` variables documented at the top of the file, such as
 `GIT_PS1_SHOWDIRTYSTATE` and `GIT_PS1_SHOWUNTRACKEDFILES`. Each option it turns on is
 another `git` process per prompt. In this repo, on the machine the README's numbers come
-from, it added 8.6 ms per Enter showing only the branch, and 33.5 ms with dirty state,
-untracked files and upstream turned on. `ps1.bash` adds 7.8 ms.
+from, it added 8 ms per Enter showing only the branch, and 26 ms with dirty state,
+untracked files and upstream turned on. `ps1.bash` adds 6.4 ms.
 
 Its operation words (`|MERGING`, `|REBASE 2/5`, …) are the ones `ps1.bash` copies, so the
 two read the same.
@@ -121,9 +121,11 @@ two read the same.
   job refreshes, so Enter never waits on the network.
 - In an interactive shell it also repaints the prompt on screen when the window is
   resized, and erases its right side when you press Enter. For that it sets a
-  `trap … WINCH` (only if there is none), asks the terminal for a status report and the
-  cursor's position on each resize, binds the key sequence `\e[0n` (the report) in every keymap,
-  makes Enter a macro that runs `__prompt_accept` and then `accept-line` (only where Enter
+  `trap … WINCH` (only if there is none), and on each resize asks the terminal for a status
+  report, then for the cursor's position and the width. It reads the width again with a
+  subshell, because readline misses a resize that arrives while the repaint runs, and
+  assigns `COLUMNS` where the terminal's answer differs. It also binds the key sequence
+  `\e[0n` (the report) in every keymap, makes Enter a macro that runs `__prompt_accept` and then `accept-line` (only where Enter
   is still `accept-line`), and prepends to `PS0` and `PS2` an expansion that prints
   nothing. While a prompt waits it also sets `__bp_inside_preexec`, so that
   bash-preexec (in WezTerm's, iTerm2's and atuin's shell integration) runs your preexec

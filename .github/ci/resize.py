@@ -34,8 +34,10 @@ with open(rc, "w") as f:
     f.write(f"source '{ps1}'\nPS1='\\[\\e[1m\\]user@host\\[\\e[0m\\] \\w${{__PS1_GIT}}\\n"
             f"\\[\\e[32m\\]\\$\\[\\e[0m\\] \\[\\e]133;B\\a\\]'\ncd '{repo}'\n")
     # A stand-in for bash-preexec's DEBUG trap, with its guard: it marks
-    # each command it would run your preexec hooks for.
-    f.write("trap '(( ${__bp_inside_preexec:-0} > 0 )) || printf \"<pre:%s>\" \"$BASH_COMMAND\"' DEBUG\n")
+    # each command it would run your preexec hooks for. Handed $_, as the
+    # real one is, so that it leaves $_ alone.
+    f.write("pre() { (( ${__bp_inside_preexec:-0} > 0 )) || printf '<pre:%s>' \"$BASH_COMMAND\"; }\n"
+            "trap 'pre \"$_\"' DEBUG\n")
 
 pid, fd = pty.fork()
 if pid == 0:
@@ -95,18 +97,23 @@ def check(name, ok, got=b""):
         print("      wrote: " + repr(got)[:600])
 
 
-def answer(row=20, cols=None):
+def answer(row=20, cols=None, after=None):
     """Answers the status report (DSR 5), then the cursor position the
     repaint asks for (DSR 6), from the right edge: row <row> of 24, room
     above for any top line here unless <row> is small, and the last column,
     the window's width unless <cols> says otherwise. True if both were
-    asked."""
+    asked. The repaint asks for the position again once it has drawn, unless
+    it leaves the top line for later (row 2 here): that gets the same
+    answer, or the width <after>."""
     if expect(rb"\x1b\[5n") is None:
         return False
     os.write(fd, b"\x1b[0n")
     if expect(rb"\x1b\[999C\x1b\[6n") is None:
         return False
-    os.write(fd, b"\x1b[%d;%dR" % (row, width if cols is None else cols))
+    cols = width if cols is None else cols
+    os.write(fd, b"\x1b[%d;%dR" % (row, cols))
+    if row > 2:
+        os.write(fd, b"\x1b[%d;%dR" % (row, after or cols))
     return True
 
 
@@ -130,7 +137,7 @@ os.write(fd, b"echo typed")
 quiet()
 size(90)
 check("narrower: asks the terminal, and where the cursor is", answer(), buf)
-out = expect(esc(f"\x1b[2A\r\x1b[J\x1b[{90 - RIGHT_W}G") + rb".*1 untracked.*\r\n")
+out = expect(esc(f"\x1b[2A\r\x1b[J\x1b[?7l\x1b[{90 - RIGHT_W}G") + rb".*1 untracked.*\x1bE")
 check("narrower: repaints two rows up, at the new width", out is not None, buf)
 check("bash-preexec does not see the resize", out is not None and b"<pre:" not in out, out or buf)
 quiet()
@@ -140,7 +147,7 @@ size(120)
 check("wider: asks the terminal", answer(), buf)
 out = quiet()
 check("wider: repaints one row up, at the new width",
-      (f"\x1b[1A\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
+      (f"\x1b[1A\r\x1b[J\x1b[?7l\x1b[{120 - RIGHT_W}G").encode() in out, out)
 
 # Narrower than the left side, "user@host ~/repo" (16 columns): the line
 # drawn at 120 now takes ten rows, and the new one, without the branch or
@@ -154,7 +161,7 @@ size(120)
 answer()
 out = quiet()
 check("and back: up one, from the left side's 16 columns",
-      (f"\x1b[1A\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
+      (f"\x1b[1A\r\x1b[J\x1b[?7l\x1b[{120 - RIGHT_W}G").encode() in out, out)
 
 # Narrower and shorter at once: the top line, drawn at 120, takes four rows
 # at 30, but the cursor is on the second row of the screen, so the rest is
@@ -169,7 +176,7 @@ size(120)
 answer()
 out = quiet()
 check("and taller again: repaints it",
-      (f"\x1b[1A\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
+      (f"\x1b[1A\r\x1b[J\x1b[?7l\x1b[{120 - RIGHT_W}G").encode() in out, out)
 
 # A window one column wide, which readline takes to be 80: $COLUMNS is not
 # the width the terminal answers with. Nothing is drawn; the next resize
@@ -183,7 +190,7 @@ size(90)
 answer()
 out = quiet()
 check("and the next resize repaints",
-      (f"\x1b[2A\r\x1b[J\x1b[{90 - RIGHT_W}G").encode() in out, out)
+      (f"\x1b[2A\r\x1b[J\x1b[?7l\x1b[{90 - RIGHT_W}G").encode() in out, out)
 size(120)
 answer(); quiet()
 
@@ -194,25 +201,56 @@ size(100)
 expect(rb"\x1b\[5n")
 os.write(fd, b"\x1b[0n")
 expect(rb"\x1b\[999C\x1b\[6n")
-os.write(fd, b"\x1b[0n" * 20 + b"\x1b[20;100R")
+os.write(fd, b"\x1b[0n" * 20 + b"\x1b[20;100R" * 2)
 out = quiet()
 check("burst of >64 bytes of \\e[0n before DSR 6: repaints cleanly without leaking",
-      (f"\x1b[2A\r\x1b[J\x1b[{100 - RIGHT_W}G").encode() in out and b"20;100R" not in out, out)
+      (f"\x1b[2A\r\x1b[J\x1b[?7l\x1b[{100 - RIGHT_W}G").encode() in out and b"20;100R" not in out, out)
 
 # Swallowed resize while in flight: DSR 6 reports a newer width (95 != 100)
-# after eating a queued \e[0n. The handler must re-ask with \e[5n so the
-# final width still repaints once $COLUMNS catches up.
+# after eating a queued \e[0n, and goes on doing so. The handler must re-ask
+# with \e[5n so the final width still repaints once $COLUMNS catches up, or,
+# where bash takes the terminal's word for the width (5.2), draw for it.
 os.write(fd, b"\x1b[0n")
 expect(rb"\x1b\[999C\x1b\[6n")
-os.write(fd, b"\x1b[0n\x1b[20;95R")
-check("swallowed \\e[0n with newer width: re-asks with \\e[5n",
-      expect(rb"\x1b\[5n") is not None, buf)
+os.write(fd, b"\x1b[0n" + b"\x1b[20;95R" * 3)
+check("swallowed \\e[0n with newer width: re-asks with \\e[5n, or draws for it",
+      expect(rb"\x1b\[5n|" + esc(f"\x1b[?7l\x1b[{95 - RIGHT_W}G")) is not None, buf)
+quiet()
 size(95)
 os.write(fd, b"\x1b[0n")
-expect(rb"\x1b\[999C\x1b\[6n"); os.write(fd, b"\x1b[20;95R")
+expect(rb"\x1b\[999C\x1b\[6n"); os.write(fd, b"\x1b[20;95R" * 2)
 out = quiet()
-check("swallowed \\e[0n follow-up repaints at the final width",
-      (f"\x1b[2A\r\x1b[J\x1b[{95 - RIGHT_W}G").encode() in out, out)
+check("swallowed \\e[0n follow-up repaints at the final width",   # one row up where it is drawn for it already
+      re.search(rb"\x1b\[[12]A" + esc(f"\r\x1b[J\x1b[?7l\x1b[{95 - RIGHT_W}G"), out) is not None, out)
+size(120)
+answer(); quiet()
+
+# The window changes while the repaint waits for its answer. readline never
+# hears of it, so the repaint has to read the new width itself.
+size(100)
+expect(rb"\x1b\[5n")
+os.write(fd, b"\x1b[0n")
+expect(rb"\x1b\[999C\x1b\[6n")
+size(90)
+os.write(fd, b"\x1b[20;90R" * 3)
+out = quiet()
+check("resized during a repaint: repaints at the last width",
+      f"\r\x1b[J\x1b[?7l\x1b[{90 - RIGHT_W}G".encode() in out, out)
+size(120)
+answer(); quiet()
+
+# The window is 40 wide by the time the line is drawn for 100. The old line,
+# 119 wide, takes three rows there and two were cleared, so one of its rows,
+# 40 wide, is left; and the new line, with wrapping off, is 40 wide too, not
+# 99. At 30 the 80 take three rows, and the repaint goes up them all.
+size(100)
+answer(after=40)
+quiet()
+size(30)
+answer()
+out = quiet()
+check("narrowed while drawing: goes up the rows it left, and those the line took",
+      b"\x1b[3A\r\x1b[J" in out, out)
 size(120)
 answer(); quiet()
 
@@ -227,7 +265,7 @@ size(120)
 answer()
 out = quiet()
 check("wider, input unwraps: draws the top line where the input starts",
-      (f"\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out and re.search(rb"\x1b\[\d+A", out) is None, out)
+      (f"\r\x1b[J\x1b[?7l\x1b[{120 - RIGHT_W}G").encode() in out and re.search(rb"\x1b\[\d+A", out) is None, out)
 
 # Input on four rows at 30 columns, on one at 120: readline draws it three
 # rows up, two above the top line, over your output. The top line is two
@@ -240,7 +278,7 @@ size(120)
 answer()
 out = quiet()
 check("wider, input took more rows than the top line: down to it",
-      (f"\x1b[2B\r\x1b[J\x1b[{120 - RIGHT_W}G").encode() in out, out)
+      (f"\x1b[2B\r\x1b[J\x1b[?7l\x1b[{120 - RIGHT_W}G").encode() in out, out)
 
 # Enter erases the right side of the prompt it leaves, on the row above.
 os.write(fd, b"\x15echo done\r")
@@ -250,6 +288,21 @@ check("Enter erases the right side first",
 pre = expect(rb"<pre:echo done>", 3)
 check("bash-preexec sees the command, not the prompt's Enter handler",
       pre is not None and b"<pre:__prompt" not in (out or b"") + pre, (out or b"") + (pre or buf))
+prompt(); quiet()
+
+# $_ is the last argument of your last command, as in `mkdir foo`, then
+# `cd $_`. Enter and a resize each run a handler in between.
+os.write(fd, b"echo one two\r")
+prompt(); quiet()
+os.write(fd, b'echo "last=$_"\r')
+check("Enter leaves $_ alone", expect(rb"last=two\r\n", 3) is not None, buf)
+prompt(); quiet()
+os.write(fd, b"echo one two\r")
+prompt(); quiet()
+size(110)
+answer(); quiet()
+os.write(fd, b'echo "last=$_"\r')
+check("a resize leaves $_ alone", expect(rb"last=two\r\n", 3) is not None, buf)
 prompt(); quiet()
 
 # Not at a prompt: no question to the terminal, whose answer would be input
