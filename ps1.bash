@@ -1501,6 +1501,7 @@ __prompt_draw() {
   __PR_LIVE=1 __PR_SEEN=$cols
   # A repaint draws the line itself (see __prompt_repaint).
   [[ -n "${__pr_repaint-}" ]] && return 0
+  __PR_STALE=0
 
   # The right side ends with \r, so PS1 is drawn from column 0 of this
   # line, over whatever a command left on it by not ending its output with
@@ -1575,6 +1576,33 @@ __prompt_winch() {
   fi
 }
 
+# __prompt_ask [text]
+# Prints <text>, then asks the terminal where the cursor is (DSR 6), from
+# the right edge, so that the column it answers with is the window's width.
+# Sets the caller's __pa_row, counted from 1, and __pa_wide, both 0 without
+# an answer, and sets __pa_lost to 1 when it swallowed a status report that
+# would have repainted a later resize. Leaves the cursor at the start of
+# its row.
+#
+# The answer, `\e[ROW;COLR`, is read here, so readline never sees it; -n
+# puts the terminal in the mode that returns it without a newline, with a
+# generous cap so a fast live drag (e.g. Wayland 60-144 Hz configure bursts
+# queueing dozens of `\e[0n`s) cannot stop early and leak `\e[ROW;COLR`
+# into readline. What arrives before it is dropped: status reports, or keys
+# typed while the window was being dragged.
+__prompt_ask() {
+  local ans raw=""
+  __pa_row=0 __pa_wide=0
+  printf '%s\033[999C\033[6n' "${1-}"
+  if IFS= read -rs -d R -n 4096 -t 2 raw && [[ "$raw" == *$'\e['*';'* ]]; then
+    ans="${raw##*$'\e['}"
+    [[ "${ans%%;*}" != *[!0-9]* ]] && __pa_row=${ans%%;*}
+    [[ "${ans#*;}" != *[!0-9]* ]] && __pa_wide=${ans#*;}
+  fi
+  [[ "$raw" == *$'\e[0n'* ]] && __pa_lost=1
+  printf '\r'
+}
+
 # Bound to `\e[0n`, the terminal's answer (see above).
 #
 # The cursor is at the start of the row readline last drew the input
@@ -1594,61 +1622,32 @@ __prompt_winch() {
 # is lost, which bash cleared before the repaint ran.
 __prompt_repaint() {
   (( __PR_LIVE )) || return 0
-  local cols="${COLUMNS:-0}" up left last vis row=0 wide=0 ans raw=""
-  (( cols > 0 && __PR_SEEN > 0 )) || return 0
+  local cols="${COLUMNS:-0}" up left last vis="" dw full wrap out
+  local __pa_row=0 __pa_wide=0 __pa_lost=0 __pr_repaint=1
+  # The line on screen, to find it by, and to put back if it is left there.
+  local git="$__PS1_GIT" right="$__PR_RIGHT" rw=$__PR_RW topw=$__PR_TOPW seen=$__PR_SEEN
+  (( cols > 0 && seen > 0 )) || return 0
   # The two lines of the prompt, as PS1 draws them, without readline's
   # \001 \002 markers, which are not for the terminal. A PS1 of one line
   # has no line above to repaint.
   left="${PS1@P}"
   [[ "$left" == *$'\n'* ]] || return 0
-  # The cursor's row, counted from 1 (see the top of this section), and
-  # the window's width: the cursor is asked from the right edge, so its
-  # column is the last one. The answer, `\e[ROW;COLR`, is read here, so
-  # readline never sees it; -n puts the terminal in the mode that returns
-  # it without a newline, with a generous cap so a fast live drag (e.g.
-  # Wayland 60-144 Hz configure bursts queueing dozens of `\e[0n`s) cannot
-  # stop early and leak `\e[ROW;COLR` into readline. What arrives before
-  # it is dropped: answers to later resizes, which this repaint covers if
-  # `wide == cols`, or keys typed while the window was being dragged.
-  printf '\033[999C\033[6n'
-  if IFS= read -rs -d R -n 4096 -t 2 raw && [[ "$raw" == *$'\e['*';'* ]]; then
-    ans="${raw##*$'\e['}"
-    [[ "${ans%%;*}" != *[!0-9]* ]] && row=${ans%%;*}
-    [[ "${ans#*;}" != *[!0-9]* ]] && wide=${ans#*;}
-  fi
-  printf '\r'
-  # A width that is not $COLUMNS: the window changed again since bash read
-  # it, and that resize repaints; or bash has the wrong one: readline takes
-  # a window one column wide to be 80 (it treats a width of 1 as unknown),
-  # and lays the input out for 80 columns. Nothing drawn here could be
-  # right: the top line is left for a later repaint, as below for one
-  # above the screen. If our read above already swallowed a later resize's
-  # `\e[0n` (and the real width is sane, > 1), ask for one fresh report so
-  # the final width after a rapid drag is not left un-repainted.
-  if (( wide > 0 && wide != cols )); then
-    __PR_SEEN=$cols __PR_HELD=1
-    if (( wide > 1 )) && [[ "$raw" == *$'\e[0n'* ]]; then
-      printf '\033[5n'
-    fi
-    return 0
-  fi
   # Of its last line, what shows: not what \[ \] mark as taking no room
   # (\001 \002 once expanded), such as colors and the marks a terminal's
   # shell integration adds (WezTerm's OSC 133), which would count as
   # columns and put the top line a row higher than it is.
-  last="${left##*$'\n'}" vis=""
+  last="${left##*$'\n'}"
   while [[ "$last" == *$'\001'*$'\002'* ]]; do
     vis+="${last%%$'\001'*}"
     last="${last#*$'\002'}"
   done
   __display_width "${vis}${last}${READLINE_LINE:0:READLINE_POINT}"
-  # Where the two can disagree, take the smaller distance: one too few
-  # leaves a stale row, as readline alone does, where one too many draws
-  # over a line of your output. So the top line's width leaves out the
-  # spaces the right side ends with, which a terminal may drop when it
-  # re-wraps; and a cursor at the end of an input that exactly fills its
-  # rows counts as on the last of them, where the terminal leaves it, and
-  # not on the row below, where readline puts it.
+  dw=$__DW
+  # Where the terminal and this can disagree on the top line's width, take
+  # the smaller distance up: one too few leaves a stale row, as readline
+  # alone does, where one too many draws over a line of your output. So it
+  # leaves out the spaces the right side ends with, which a terminal may
+  # drop when it re-wraps.
   #
   # And an icon spelled with the U+FE0F variation selector, such as 🛡️,
   # counts as one column here even though newer terminals (e.g. WezTerm with
@@ -1657,56 +1656,122 @@ __prompt_repaint() {
   # the smaller-distance side and never erases a line of output above.
   # Where the line ends is set by the right side when there is one, which
   # is placed by column, and by the left side otherwise.
-  local topw=$__PR_TOPW right="$__PR_RIGHT" vnew=$(( __DW / cols ))
-  local top="${left%%$'\n'*}" vs=$'\xef\xb8\x8f' bare
-  (( __PR_RW )) && top="$right"
+  local top="${left%%$'\n'*}" tail="$right" vs=$'\xef\xb8\x8f' bare
+  (( rw )) && top="$right"
   bare="${top//"$vs"/}"
-  (( topw -= (${#top} - ${#bare}) / ${#vs} ))
-  if (( __PR_RW )); then
-    while [[ "$right" == *' ' ]]; do right="${right% }"; (( --topw )); done
+  (( full = __PR_STALE + topw - (${#top} - ${#bare}) / ${#vs} ))
+  if (( rw )); then
+    while [[ "$tail" == *' ' ]]; do tail="${tail% }"; (( --full )); done
   fi
-  if (( READLINE_POINT == ${#READLINE_LINE} && __DW > 0 && __DW % cols == 0 )); then
+
+  # The line for the new width is made first, and the terminal is asked for
+  # its width last, with nothing slow between its answer and the drawing. In
+  # a drag the window goes on changing meanwhile, and rows counted for a
+  # width it no longer has are the wrong rows to clear.
+  #
+  # The width to make it for is read again first, by a subshell (see
+  # __prompt_winch). readline does not see a resize that arrives while one
+  # of its keys runs a command, as this one does, so $COLUMNS, and readline's
+  # copy, can be left at an old width for good, and the last step of a drag
+  # without a repaint. An answer that is not $COLUMNS even so means the
+  # window changed since, or that this bash (5.2) does not read the size
+  # after a subshell here; assigning COLUMNS gives readline the width too.
+  # The line is then made again: a few times, not until it settles, in case
+  # the terminal and the kernel never agree. VTE (GNOME Terminal) answers
+  # once per frame it draws, so each question is up to 16 ms in which the
+  # window can change once more.
+  for _ in 1 2 3; do
+    ( : )
+    cols=$COLUMNS
+    __prompt_draw
+    left="${PS1@P}"         # after: fitted again, the branch may come or go
+    left="${left%%$'\n'*}"
+    left="${left//[$'\001\002']/}"
+    # One row or more: narrower than the left side, it is more, and the
+    # terminal wraps it. One that fits is drawn with wrapping off (DECAWM):
+    # if the window is narrower by the time it is drawn, a right side that
+    # wrapped would leave a piece of itself where no later repaint looks.
+    wrap="" out=""
+    (( __PR_TOPW < cols )) && wrap=1
+    (( __PR_RW )) && printf -v out '\033[%dG%s' $(( cols - __PR_RW )) "$__PR_RIGHT"
+    # It ends with NEL (ESC E), not a newline: bash writes out what it has at
+    # every newline, and a resize could come between the drawing and the
+    # question about the width that has to go with it.
+    out=$'\r\033[J'"${wrap:+$'\033[?7l'}${out}"$'\r'"${left}${wrap:+$'\033[?7h'}"$'\033E'
+    __prompt_ask
+    (( __pa_wide > 1 && __pa_wide != cols )) || break
+    COLUMNS=$__pa_wide
+  done
+
+  # The rows the top line takes, then the rows of the input above the
+  # cursor, less those readline went up for it (see above). A cursor at the
+  # end of an input that exactly fills its rows counts as on the last of
+  # them, where the terminal leaves it, and not on the row below, where
+  # readline puts it.
+  local vnew=$(( dw / cols ))
+  if (( READLINE_POINT == ${#READLINE_LINE} && dw > 0 && dw % cols == 0 )); then
     (( --vnew ))
   fi
-  (( up = (topw + cols - 1) / cols + vnew - __DW / __PR_SEEN ))
-  # The top line is above the screen: up to where the input starts (or
-  # down, where readline drew it over the top line), and clear from there,
-  # and the input is drawn again after this returns. The top line is left
-  # as it is and the width readline laid the input out at is noted, so the
-  # next repaint finds both. __PR_HELD keeps Enter (__prompt_accept) off
-  # the line, which is not where it looks.
-  if (( row > 0 && up >= row )); then
-    (( up -= (topw + cols - 1) / cols ))
-    if (( up > 0 )); then
-      printf '\033[%dA' "$up"
-    elif (( up < 0 )); then
-      printf '\033[%dB' $(( -up ))
-    fi
-    printf '\r\033[J'
+  (( up = (full + cols - 1) / cols + vnew - dw / seen ))
+  # Rows a drag left behind (see the end of this function) that have gone
+  # above the screen are out of reach for good. They do not keep the top
+  # line, if that is still on it, from its repaint.
+  if (( __pa_row > 0 && up >= __pa_row && __PR_STALE > 0 &&
+        (full - __PR_STALE + cols - 1) / cols + vnew - dw / seen < __pa_row )); then
+    (( up = __pa_row - 1 ))
+  fi
+
+  # Two cases leave the top line as it is, for the next repaint to find by
+  # the width it was drawn at, and only note the width readline laid the
+  # input out at. __PR_HELD keeps Enter (__prompt_accept) off the line,
+  # which is not where it looks.
+  if (( __pa_wide > 0 && __pa_wide != cols )) || (( __pa_row > 0 && up >= __pa_row )); then
+    __PS1_GIT="$git" __PR_RIGHT="$right" __PR_RW=$rw __PR_TOPW=$topw
     __PR_SEEN=$cols __PR_HELD=1
+    if (( __pa_wide > 0 && __pa_wide != cols )); then
+      # Still not $COLUMNS. The window is changing now, and that resize
+      # repaints, if its report was not swallowed here. Or bash has the wrong
+      # width: readline takes a window one column wide to be 80 (it treats a
+      # width of 1 as unknown), and lays the input out for 80 columns.
+      # Nothing drawn here could be right.
+      (( __pa_wide > 1 && __pa_lost )) && printf '\033[5n'
+      return 0
+    fi
+    # The top line is above the screen: up to where the input starts (or
+    # down, where readline drew it over the top line), and clear from there,
+    # and the input is drawn again after this returns.
+    (( up -= (full + cols - 1) / cols ))
+    out=$'\r\033[J'
+  else
+    __PR_HELD=0
+  fi
+
+  # Up (or down) to the line, and draw from there to the end of the screen:
+  # the input is drawn again after this returns. All in one write.
+  if (( up > 0 )); then
+    out=$'\033['"${up}A${out}"
+  elif (( up < 0 )); then
+    out=$'\033['"$(( -up ))B${out}"
+  fi
+  if (( __PR_HELD )); then
+    printf '%s' "$out"
     return 0
   fi
-  # Fitted again, the branch may come or go: the left side is expanded
-  # after.
-  local __pr_repaint=1
-  __PR_HELD=0
-  __prompt_draw
-  left="${PS1@P}"
-  left="${left%%$'\n'*}"
-  left="${left//[$'\001\002']/}"
-  # Up (or down) to the top line, and clear from there to the end of the screen:
-  # the input is drawn again after this returns. Then the right side and
-  # the left over it, as __prompt_draw does, and a new row for the input.
-  # The new top line takes as many rows as it needs: narrower than the
-  # left side, that is more than one, and the terminal wraps it.
-  if (( up > 0 )); then
-    printf '\033[%dA' "$up"
-  elif (( up < 0 )); then
-    printf '\033[%dB' $(( -up ))
+  # The width again, in that same write, so it is the width the drawing met:
+  # WezTerm holds output for some milliseconds before it acts on it, and in a
+  # drag on a fast display the window narrows in that time, at every step.
+  # The next repaint has to know what that did. The line is as wide as the
+  # window and no wider. And the old one, wrapped onto more rows than were
+  # cleared, still has its first rows above, which __PR_STALE counts in
+  # columns: to the terminal they and the new line are one long line.
+  __pa_lost=0 __PR_STALE=0
+  __prompt_ask "$out"
+  if (( __pa_wide > 1 && __pa_wide != cols )); then
+    [[ -n "$wrap" ]] && (( __PR_TOPW > __pa_wide )) && __PR_TOPW=$__pa_wide
+    (( up = (full + __pa_wide - 1) / __pa_wide - (full + cols - 1) / cols ))
+    (( up > 0 )) && __PR_STALE=$(( up * __pa_wide ))
+    (( __pa_lost )) && printf '\033[5n'
   fi
-  printf '\r\033[J'
-  (( __PR_RW )) && printf '\033[%dG%s' $(( cols - __PR_RW )) "$__PR_RIGHT"
-  printf '\r%s\r\n' "$left"
   return 0
 }
 
@@ -1772,7 +1837,7 @@ esac
 #
 # The trap goes in only where WINCH has none, so one of yours stays. The
 # answer is bound in every keymap, so vi mode repaints too.
-__PR_LIVE=0 __PR_SEEN=0 __PR_HELD=0
+__PR_LIVE=0 __PR_SEEN=0 __PR_HELD=0 __PR_STALE=0
 # Columns kept clear between the left side and the right (see the fitting
 # in __prompt_draw).
 __PR_GAP=2

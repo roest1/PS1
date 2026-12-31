@@ -569,13 +569,13 @@ jobs:
           l='\u@\h \w'; l=${l@P}; sweep $(( ${#l} + 3 ))   # 日本語: three characters, six columns
           echo "ok"
 
-      # The README's measuring tool runs, inside a repo and outside one.
       # An interactive bash in a pseudo-terminal, resized, with the
       # terminal's answers given by hand. It checks the bytes the repaint
       # writes, not the screen: that, a terminal shows (see the file).
       - name: Repaints on resize, and erases the right side on Enter
         run: python3 .github/ci/resize.py ps1.bash
 
+      # The README's measuring tool runs, inside a repo and outside one.
       - name: time-prompt.sh runs
         run: |
           set -euo pipefail
