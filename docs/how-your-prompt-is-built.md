@@ -101,8 +101,8 @@ git ships a prompt helper, `git-prompt.sh`, which defines `__git_ps1`:
 Its options are the `GIT_PS1_*` variables documented at the top of the file, such as
 `GIT_PS1_SHOWDIRTYSTATE` and `GIT_PS1_SHOWUNTRACKEDFILES`. Each option it turns on is
 another `git` process per prompt. In this repo, on the machine the README's numbers come
-from, it added 8.6 ms per Enter showing only the branch, and 33.5 ms with dirty state,
-untracked files and upstream turned on. `ps1.bash` adds 7.8 ms.
+from, it added 8 ms per Enter showing only the branch, and 26 ms with dirty state,
+untracked files and upstream turned on. `ps1.bash` adds 6.4 ms.
 
 Its operation words (`|MERGING`, `|REBASE 2/5`, …) are the ones `ps1.bash` copies, so the
 two read the same.

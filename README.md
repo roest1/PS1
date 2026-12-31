@@ -160,22 +160,24 @@ expect different numbers on your machine:
 | Where | Per Enter | Of which `git status` |
 |---|---|---|
 | outside any repo | 0.1 ms | — (not run) |
-| this repo | 7.3 ms | 5.6 ms (76%) |
+| this repo | 5.4 ms | 4.4 ms (81%) |
 
-The rest, about 1.7 ms, is bash reading the caches and building the line. It grows by
+The rest, about 1 ms, is bash reading the caches and building the line. It grows by
 roughly 0.01 ms for each changed file. `git status` grows with tracked files and untracked
 directories. It skips edits inside submodules, which would cost one more `git` for each.
 
 **Against the alternatives**, the whole prompt per Enter in this repo. Every row includes
-Fedora's stock setup, because it stays when you install a prompt. Most of its 2.2 ms is
+Fedora's stock setup, because it stays when you install a prompt. WezTerm's shell
+integration, which its package adds to every shell and is not part of Fedora, was turned off
+(`WEZTERM_SHELL_SKIP_ALL=1`). Most of the stock 2.0 ms is
 systemd's terminal hook (see [How your prompt is built](docs/how-your-prompt-is-built.md)).
 
 | Prompt | Per Enter |
 |---|---|
-| Fedora's stock prompt, no git information | 2.2 ms |
-| **+ ps1.bash**: branch, dirty state, ahead/behind, conflicts, GitHub | **10.0 ms** |
-| + git's own `__git_ps1`, branch only | 10.8 ms |
-| + `__git_ps1` with dirty, untracked and upstream | 35.7 ms |
+| Fedora's stock prompt, no git information | 2.0 ms |
+| **+ ps1.bash**: branch, dirty state, ahead/behind, conflicts, GitHub | **8.4 ms** |
+| + git's own `__git_ps1`, branch only | 10.0 ms |
+| + `__git_ps1` with dirty, untracked and upstream | 28.0 ms |
 
 To measure your own, from the directory you care about:
 
