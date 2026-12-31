@@ -34,8 +34,10 @@ with open(rc, "w") as f:
     f.write(f"source '{ps1}'\nPS1='\\[\\e[1m\\]user@host\\[\\e[0m\\] \\w${{__PS1_GIT}}\\n"
             f"\\[\\e[32m\\]\\$\\[\\e[0m\\] \\[\\e]133;B\\a\\]'\ncd '{repo}'\n")
     # A stand-in for bash-preexec's DEBUG trap, with its guard: it marks
-    # each command it would run your preexec hooks for.
-    f.write("trap '(( ${__bp_inside_preexec:-0} > 0 )) || printf \"<pre:%s>\" \"$BASH_COMMAND\"' DEBUG\n")
+    # each command it would run your preexec hooks for. Handed $_, as the
+    # real one is, so that it leaves $_ alone.
+    f.write("pre() { (( ${__bp_inside_preexec:-0} > 0 )) || printf '<pre:%s>' \"$BASH_COMMAND\"; }\n"
+            "trap 'pre \"$_\"' DEBUG\n")
 
 pid, fd = pty.fork()
 if pid == 0:
@@ -250,6 +252,21 @@ check("Enter erases the right side first",
 pre = expect(rb"<pre:echo done>", 3)
 check("bash-preexec sees the command, not the prompt's Enter handler",
       pre is not None and b"<pre:__prompt" not in (out or b"") + pre, (out or b"") + (pre or buf))
+prompt(); quiet()
+
+# $_ is the last argument of your last command, as in `mkdir foo`, then
+# `cd $_`. Enter and a resize each run a handler in between.
+os.write(fd, b"echo one two\r")
+prompt(); quiet()
+os.write(fd, b'echo "last=$_"\r')
+check("Enter leaves $_ alone", expect(rb"last=two\r\n", 3) is not None, buf)
+prompt(); quiet()
+os.write(fd, b"echo one two\r")
+prompt(); quiet()
+size(110)
+answer(); quiet()
+os.write(fd, b'echo "last=$_"\r')
+check("a resize leaves $_ alone", expect(rb"last=two\r\n", 3) is not None, buf)
 prompt(); quiet()
 
 # Not at a prompt: no question to the terminal, whose answer would be input

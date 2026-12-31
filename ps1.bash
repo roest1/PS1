@@ -1786,15 +1786,20 @@ __PR_RUN='${__PR_LIVE:0:$((__PR_LIVE=0, __bp_inside_preexec=0))}'
 # accept-line, so a binding of yours stays, and so does this one when the
 # file is sourced again. The keys start with C-x, not ESC: in vi-insert
 # mode a macro's ESC can be read as "leave insert mode".
+#
+# All three handlers are handed $_ and ignore it: bash sets $_ to the last
+# argument of whatever ran last, a key's command or a trap's included.
+# Without it, `mkdir foo` and then `cd $_` would look for a directory named
+# after the handler.
 if [[ $- == *i* ]]; then
   for __pr_km in emacs vi-insert vi-command; do
-    bind -m "$__pr_km" -x '"\e[0n": __prompt_repaint'
+    bind -m "$__pr_km" -x '"\e[0n": __prompt_repaint "${_-}"'
     if [[ "$(bind -m "$__pr_km" -q accept-line 2>/dev/null)" == *'"\C-m"'* ]]; then
-      bind -m "$__pr_km" -x '"\C-x\C-^t": __prompt_accept'
+      bind -m "$__pr_km" -x '"\C-x\C-^t": __prompt_accept "${_-}"'
       bind -m "$__pr_km" '"\C-x\C-^a": accept-line'
       bind -m "$__pr_km" '"\C-m": "\C-x\C-^t\C-x\C-^a"'
     fi
   done
   unset __pr_km
-  [[ -n "$(trap -p WINCH)" ]] || trap __prompt_winch WINCH
+  [[ -n "$(trap -p WINCH)" ]] || trap '__prompt_winch "${_-}"' WINCH
 fi
