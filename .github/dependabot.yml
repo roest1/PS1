@@ -5,9 +5,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
+      interval: "yearly"
     cooldown:
       default-days: 7
     groups:

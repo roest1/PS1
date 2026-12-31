@@ -3,11 +3,10 @@
 A bash prompt that knows about git and GitHub, in one file, with no framework or plugin
 manager. It costs one process per prompt.
 
-![A fresh Fedora terminal: the stock green prompt, then PS1 installed, a repo cloned, and two edits showing on the right](images/demo.png)
+![A terminal in a repo, on a branch with an open pull request. As a file is edited, another created, both staged, committed and pushed, the right side of the prompt changes from unstaged and untracked to staged, then one commit to push, then CI running and passed, and the pull request number turns from yellow to green](images/demo.gif)
 
-Top three lines: Fedora's stock prompt. Then the install, a clone, and two edits. The
-🌎 and 🛡️ (public repo, protected branch) and the `[5/5 ✅ 19m]` CI status appear one
-prompt after `cd`, once GitHub has answered.
+The right side follows the work: edits, a commit, a push, CI, then an approval. The clips on
+this page are real WezTerm, with a stand-in for GitHub.
 
 ## Install
 
@@ -17,15 +16,23 @@ echo '[ -f ~/.bash_prompt ] && source ~/.bash_prompt' >> ~/.bashrc
 exec bash
 ```
 
-To update, run the first line again. For the GitHub markers and CI status, also install
+To update, run the first line again. To uninstall, delete the line the second command added
+to `~/.bashrc`, then:
+
+```sh
+rm ~/.bash_prompt
+rm -rf "${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/ps1"   # its caches
+exec bash
+```
+
+For the GitHub markers and CI status, also install
 `gh` and `jq` and run `gh auth login`; see [Requirements](#requirements).
 
 ## What it shows
 
-![A demo repo: staged, unstaged and untracked files, a branch both ahead and behind whose pull would conflict, a failed CI run, then a rebase stopped on that conflict](images/states.png)
+![Five prompts, each under a comment saying what it shows: a pull that would conflict, a failed check and a pull request with changes requested; a rebase stopped on that conflict; a conda env with staged, unstaged and untracked files and a draft pull request; a repo with no origin; and a reverse-video % after output with no final newline](images/demo.png)
 
-A demo repo, with a stand-in for GitHub. Each line on the right lists only what is true
-right now:
+The right side lists only what is true right now:
 
 | | |
 |---|---|
@@ -40,12 +47,18 @@ right now:
 | a reverse-video `%` | that command's output had no final newline; the prompt starts below it rather than over it, as in zsh |
 | `(base)` | active conda env, before `user@host` |
 
-A submodule counts as changed when its commit changes, not for edits inside it. When the
-window is too narrow, the right side drops segments in priority order rather than overwrite
-the left. Resize the window at a prompt and the prompt on screen is fitted again to the new
-width, what you have typed included. Press Enter and the prompt you leave keeps only its left
-side, as with zsh's `TRANSIENT_RPROMPT`, so old prompts stay on one line when the window
-narrows.
+A submodule counts as changed when its commit changes, not for edits inside it.
+
+### Resizing
+
+![The same terminal window with its right edge dragged in and out, then its top corner in a circle. The prompt being typed at stays one line: its right side moves with the edge and drops segments as the window narrows, and they return as it widens](images/resize.gif)
+
+Resize the window at a prompt and the prompt on screen is fitted again to the new width, what
+you have typed included. When the window is too narrow, the right side drops segments in
+priority order rather than overwrite the left. A drag reversed within one frame can still
+clear a line of output, and a drag on a fast display can still leave some old prompts behind.
+Press Enter and the prompt you leave keeps only its left side, as with zsh's
+`TRANSIENT_RPROMPT`, so old prompts stay on one line when the window narrows.
 
 ## Colors and icons
 
@@ -103,8 +116,7 @@ variables above are the interface.
 ### Inside roest1/dotfiles
 
 There PS1 is a pinned submodule, and the same variables apply. Put them in `~/.bash_local`,
-which dotfiles' bashrc loads before the prompt. A future theme manager will write them
-from one palette shared with the terminal and editor.
+which dotfiles' bashrc loads before the prompt.
 
 ## Requirements
 
@@ -115,6 +127,9 @@ from one palette shared with the terminal and editor.
 | the same, plus `jq` | the `[3/4 ❌ 25m]` block and `#217` | they are simply not drawn |
 | a terminal that opens OSC 8 links (WezTerm, Kitty, iTerm2, GNOME Terminal) | clicking `#217` | the number shows, unlinked |
 | a color emoji font in the terminal | the emoji | boxes instead of emoji |
+
+CI runs on Fedora 45 and AlmaLinux 9 and 10 (for RHEL). Resizing was also checked by hand in
+WezTerm and in VTE, the terminal widget of GNOME Terminal and Ptyxis.
 
 `gh` answers nothing without a login, even for a public repo, so on a fresh machine the
 prompt shows only `user@host path branch` until you log in. On Fedora:
@@ -175,4 +190,4 @@ whole prompts in a clean shell set up the way a new account on your machine star
 
 ## License
 
-MIT.
+[MIT](LICENSE).
